@@ -17,17 +17,9 @@ import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import org.json.JSONException;
-import org.json.JSONObject;
-
 import java.io.BufferedReader;
-import java.io.File;
-import java.io.FileOutputStream;
-import java.io.InputStream;
 import java.io.InputStreamReader;
-import java.net.HttpURLConnection;
 import java.net.NetworkInterface;
-import java.net.URL;
 import java.util.Enumeration;
 
 public class MainActivity extends Activity {
@@ -37,9 +29,6 @@ public class MainActivity extends Activity {
     
     /** Toast 提示总开关：false = 关闭全部 Toast（仅写日志），true = 恢复提示 */
     private static final boolean TOAST_ENABLED = false;
-
-    private static final String UPDATE_BASE_URL = "http://YOUR-UPDATE-SERVER/ADBManager/";
-    private static final String UPDATE_VERSION_FILE = "version.json";
 
     private TextView tvStatus;
     private TextView tvVersion;
@@ -54,12 +43,17 @@ public class MainActivity extends Activity {
     private Switch swWireless;
     private TextView tvWifiClients;
 
-    private TextView tvPairCode;
-    private TextView tvPairPort;
     private Button btnGenPair;
     private Button btnPairQr;
-    private Button btnCheckUpdate;
-    private android.widget.ImageView ivPairQr;
+    private android.app.Dialog pairingDialog;
+    private android.widget.ImageView dialogPairQr;
+    private TextView dialogPairCode;
+    private TextView dialogPairPort;
+    private TextView dialogCountdown;
+    private final android.os.Handler dialogHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private Runnable dialogCountdownRunnable;
+    private Runnable pairingCleanupRunnable;
+    private boolean pairingWithQr;
     private android.widget.LinearLayout llPairedDevices;
     private TextView tvPairedEmpty;
 
@@ -69,6 +63,8 @@ public class MainActivity extends Activity {
         private Runnable usbPollRunnable;
 
         private String currentPairCode = "";
+    /** 最近一次配对成功的客户端 IP，用于把系统给出的客户端名称标到同一行。 */
+    private String lastConnectedClientIp = "";
 
     /** 防止程序化 setChecked 触发 OnCheckedChangeListener */
     private boolean suppressSwitch = false;
@@ -125,14 +121,10 @@ public class MainActivity extends Activity {
         swWireless = findViewById(R.id.sw_wireless);
         tvWifiClients = findViewById(R.id.tv_wifi_clients);
 
-        tvPairCode = findViewById(R.id.tv_pair_code);
-        tvPairPort = findViewById(R.id.tv_pair_port);
         btnGenPair = findViewById(R.id.btn_gen_pair);
         btnPairQr = findViewById(R.id.btn_pair_qr);
-        ivPairQr = findViewById(R.id.iv_pair_qr);
         llPairedDevices = findViewById(R.id.ll_paired_devices);
         tvPairedEmpty = findViewById(R.id.tv_paired_empty);
-        btnCheckUpdate = findViewById(R.id.btn_check_update);
 
         tvVersion.setText("v" + appVersionName());
 
@@ -159,26 +151,15 @@ public class MainActivity extends Activity {
 
         btnRevokeUsbAuth.setOnClickListener(v -> confirmRevokeUsbAuth());
 
-        btnGenPair.setOnClickListener(v -> {
-            Log.i(TAG, "========== 生成配对码 ==========");
-            generatePairCode(false);
-        });
+        btnGenPair.setOnClickListener(v -> showPairingDialog(false));
 
-        btnPairQr.setOnClickListener(v -> {
-            Log.i(TAG, "========== 二维码配对 ==========");
-            generatePairCode(true);
-        });
+        btnPairQr.setOnClickListener(v -> showPairingDialog(true));
 
         renderPairedDevices();
 
         btnExit.setOnClickListener(v -> {
             Log.i(TAG, "========== 点击退出 ==========");
             finish();
-        });
-
-        btnCheckUpdate.setOnClickListener(v -> {
-            Log.i(TAG, "========== 点击检测更新 ==========");
-            checkUpdateFromServer();
         });
 
         try {
@@ -267,6 +248,7 @@ public class MainActivity extends Activity {
     private void updateConnectionStatus() {
         new Thread(() -> {
             java.util.List<String> clients = getWirelessClients();
+            String label = AdbCtl.lastClientLabel();
 
             final String wifiText;
             final int wifiColor;
@@ -274,7 +256,16 @@ public class MainActivity extends Activity {
                 wifiText = "无线客户端: 无连接";
                 wifiColor = Color.parseColor("#888888");
             } else {
-                wifiText = "无线客户端: " + clients.size() + " 个 (" + android.text.TextUtils.join(", ", clients) + ")";
+                java.util.List<String> shown = new java.util.ArrayList<>(clients);
+                if (!label.isEmpty()) {
+                    int idx = clients.size() == 1 ? 0 : clients.indexOf(lastConnectedClientIp);
+                    if (idx < 0) idx = 0;
+                    shown.set(idx, shown.get(idx) + " (" + label + ")");
+                }
+                String joined = android.text.TextUtils.join(", ", shown);
+                wifiText = clients.size() == 1 && !label.isEmpty()
+                        ? "无线客户端: 1 个 " + joined
+                        : "无线客户端: " + clients.size() + " 个 (" + joined + ")";
                 wifiColor = Color.parseColor("#27AE60");
             }
 
@@ -596,33 +587,52 @@ public class MainActivity extends Activity {
     }
 
     /** @param withQr true=二维码配对，false=配对码配对 */
-    private void generatePairCode(boolean withQr) {
-        Log.i(TAG, "========== 生成配对码（withQr=" + withQr + "）==========");
-        btnGenPair.setEnabled(false);
-        btnPairQr.setEnabled(false);
-        ivPairQr.setVisibility(View.GONE);
-        tvPairCode.setText("生成中...");
-        tvPairCode.setTextColor(Color.parseColor("#888888"));
-        tvPairPort.setText("配对端口: 获取中...");
-        String ip = getLocalIpAddress();
-        final boolean qr = withQr;
+    private void showPairingDialog(boolean withQr) {
+        if (pairingDialog != null) closePairingDialog(true);
+        dialogHandler.removeCallbacks(pairingCleanupRunnable);
+        Log.i(TAG, "========== 打开配对窗口（withQr=" + withQr + "）==========");
+        pairingWithQr = withQr;
+        currentPairCode = "";
 
+        View view = getLayoutInflater().inflate(R.layout.dialog_pairing, null);
+        dialogPairQr = view.findViewById(R.id.iv_dialog_pair_qr);
+        dialogPairCode = view.findViewById(R.id.tv_dialog_pair_code);
+        dialogPairPort = view.findViewById(R.id.tv_dialog_pair_port);
+        dialogCountdown = view.findViewById(R.id.tv_dialog_countdown);
+        dialogPairQr.setVisibility(withQr ? View.INVISIBLE : View.GONE);
+        dialogPairCode.setText("生成中...");
+        dialogPairCode.setTextColor(Color.parseColor("#888888"));
+        dialogPairPort.setText("配对地址: 获取中...");
+        dialogCountdown.setText("配对信息将在 "
+                + (WirelessPairingHelper.PAIRING_LINGER_MS / 1000) + " 秒后失效");
+
+        final android.app.Dialog dialog = new android.app.Dialog(this);
+        dialog.setContentView(view);
+        dialog.setCanceledOnTouchOutside(false);
+        ((Button) view.findViewById(R.id.btn_dialog_cancel))
+                .setOnClickListener(v -> closePairingDialog(true));
+        dialog.setOnDismissListener(d -> {
+            if (pairingDialog == dialog) closePairingDialog(true);
+        });
+        pairingDialog = dialog;
+        dialog.show();
+
+        final String ip = getLocalIpAddress();
         pairingHelper.startPairing(new WirelessPairingHelper.PairingCallback() {
             @Override
             public void onPairingCode(String code, int port) {
                 runOnUiThread(() -> {
+                    if (pairingDialog != dialog) return;
                     currentPairCode = code != null ? code : "";
-                    tvPairCode.setText(currentPairCode);
-                    tvPairCode.setTextColor(Color.parseColor("#4CAF50"));
-                    if (qr) showPairQr(currentPairCode);
+                    dialogPairCode.setText(currentPairCode);
+                    dialogPairCode.setTextColor(Color.parseColor("#4CAF50"));
+                    if (pairingWithQr) showPairQr(currentPairCode);
                     if (port > 0) {
-                        tvPairPort.setText("配对端口: " + port + "   IP: " + ip);
-                        toast("电脑执行: adb pair " + ip + ":" + port, true);
+                        dialogPairPort.setText("配对地址: " + ip + ":" + port);
+                        startDialogCountdown();
                     } else {
-                        tvPairPort.setText("配对端口: 获取中...   IP: " + ip);
+                        dialogPairPort.setText("配对地址: 获取中...   IP: " + ip);
                     }
-                    btnGenPair.setEnabled(true);
-                    btnPairQr.setEnabled(true);
                 });
             }
 
@@ -630,7 +640,9 @@ public class MainActivity extends Activity {
             public void onServiceName(String name) {
                 // 拿到真实服务名后重画二维码，否则扫码时 adb 在 mDNS 里找不到这个服务
                 runOnUiThread(() -> {
-                    if (qr && !currentPairCode.isEmpty()) showPairQr(currentPairCode);
+                    if (pairingDialog == dialog && pairingWithQr && !currentPairCode.isEmpty()) {
+                        showPairQr(currentPairCode);
+                    }
                 });
             }
 
@@ -639,58 +651,116 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     String client = ip2 != null ? ip2 : latestClientIp();
                     if (client != null && !client.isEmpty()) {
+                        lastConnectedClientIp = client;
                         PairedDeviceStore.save(MainActivity.this, client, client);
                         // 系统侧凭证 key 要等它写盘后才拿得到，后台补写，供「忘记」时解绑
                         rememberSystemKey(client);
                     }
-                    pairingHelper.stopPairing();
-                    ivPairQr.setVisibility(View.GONE);
-                    tvPairCode.setText("已配对");
-                    tvPairCode.setTextColor(Color.parseColor("#4CAF50"));
+                    dialogHandler.removeCallbacks(pairingCleanupRunnable);
+                    if (pairingDialog != null) closePairingDialog(true);
+                    else pairingHelper.stopPairing();
                     renderPairedDevices();
                     updateWirelessStatus();
                 });
             }
 
             @Override
+            public void onPairingSuccess() {
+                runOnUiThread(() -> {
+                    if (pairingDialog != dialog) return;
+                    Log.i(TAG, "配对握手成功，立即关闭配对窗口");
+                    closePairingDialog(false);
+                    // 配对服务可以关了，但保留广播监听以便记录随后发起连接的新设备
+                    pairingHelper.stopPairingService();
+                    pairingCleanupRunnable = () -> pairingHelper.stopPairing();
+                    dialogHandler.postDelayed(pairingCleanupRunnable, 30000);
+                });
+            }
+
+            @Override
+            public void onPairingExpired() {
+                runOnUiThread(() -> {
+                    if (pairingDialog == dialog) closePairingDialog(true);
+                });
+            }
+
+            @Override
             public void onError(String msg) {
                 runOnUiThread(() -> {
-                    tvPairCode.setText("失败");
-                    tvPairCode.setTextColor(Color.parseColor("#E74C3C"));
-                    tvPairPort.setText(msg);
-                    btnGenPair.setEnabled(true);
-                    btnPairQr.setEnabled(true);
-                    ivPairQr.setVisibility(View.GONE);
-                    toast(msg, true);
+                    if (pairingDialog != dialog) return;
+                    dialogPairCode.setText("配对失败");
+                    dialogPairCode.setTextColor(Color.parseColor("#E74C3C"));
+                    dialogPairPort.setText(msg);
+                    dialogPairQr.setVisibility(View.GONE);
+                    dialogHandler.postDelayed(() -> {
+                        if (pairingDialog == dialog) closePairingDialog(true);
+                    }, 2500);
                 });
             }
         });
     }
 
+    /** 关闭配对弹窗；stopPairing=false 时只关界面，继续监听连接结果。 */
+    private void closePairingDialog(boolean stopPairing) {
+        if (pairingDialog == null) return;
+        android.app.Dialog d = pairingDialog;
+        pairingDialog = null;
+        d.setOnDismissListener(null);
+        d.dismiss();
+        dialogHandler.removeCallbacks(dialogCountdownRunnable);
+        currentPairCode = "";
+        btnGenPair.setEnabled(true);
+        btnPairQr.setEnabled(true);
+        if (stopPairing) {
+            dialogHandler.removeCallbacks(pairingCleanupRunnable);
+            pairingHelper.stopPairing();
+        }
+        Log.i(TAG, "配对窗口已关闭" + (stopPairing ? "，配对服务已停止" : "，继续监听连接结果"));
+    }
+
+    /** 配对信息开始倒计时的同时刷新窗口里的剩余秒数。 */
+    private void startDialogCountdown() {
+        dialogHandler.removeCallbacks(dialogCountdownRunnable);
+        final long deadline = android.os.SystemClock.elapsedRealtime()
+                + WirelessPairingHelper.PAIRING_LINGER_MS;
+        dialogCountdownRunnable = new Runnable() {
+            @Override
+            public void run() {
+                if (pairingDialog == null || !pairingDialog.isShowing()) return;
+                long left = deadline - android.os.SystemClock.elapsedRealtime();
+                if (left <= 0) {
+                    dialogCountdown.setText("配对信息已失效");
+                    return;
+                }
+                dialogCountdown.setText("配对信息剩余 " + ((left + 999) / 1000) + " 秒");
+                dialogHandler.postDelayed(this, 1000);
+            }
+        };
+        dialogCountdownRunnable.run();
+    }
+
     /** 展示配对二维码；生成失败时隐藏并提示。 */
     private void showPairQr(String code) {
+        if (dialogPairQr == null) return;
         // 服务名优先用 mDNS 上 adbd 真实注册的那个，拿不到才退回 adb-<serial>
         String svc = pairingHelper != null ? pairingHelper.pairingServiceName() : null;
         if (svc == null || svc.isEmpty()) svc = fallbackPairingServiceName();
         android.graphics.Bitmap bmp = QrUtil.pairingQr(svc, code, 512);
         if (bmp == null) {
-            ivPairQr.setVisibility(View.GONE);
+            dialogPairQr.setVisibility(View.GONE);
             toast("二维码生成失败，请使用配对码配对");
             return;
         }
-        ivPairQr.setImageBitmap(bmp);
-        ivPairQr.setVisibility(View.VISIBLE);
+        dialogPairQr.setImageBitmap(bmp);
+        dialogPairQr.setVisibility(View.VISIBLE);
     }
 
-    /** adbd 重启后配对码与配对端口都作废，界面上不能继续挂着旧值误导人。 */
+    /** adbd 重启后配对码与配对端口都作废，直接关掉配对窗口。 */
     private void markPairCodeStale() {
-        if (currentPairCode.isEmpty()) return;
-        currentPairCode = "";
-        ivPairQr.setVisibility(View.GONE);
-        tvPairCode.setText("已失效，请重新生成");
-        tvPairCode.setTextColor(Color.parseColor("#E67E22"));
-        tvPairPort.setText("配对端口: -");
-        Log.i(TAG, "adbd 已重启，配对码作废");
+        if (pairingDialog != null && pairingDialog.isShowing()) {
+            pairingDialog.dismiss();
+        }
+        Log.i(TAG, "adbd 已重启，配对窗口已关闭");
     }
 
     /**
@@ -819,144 +889,6 @@ public class MainActivity extends Activity {
         }
     }
 
-    
-    private void checkUpdateFromServer() {
-        Log.i(TAG, "========== 检测服务器更新 ==========");
-        btnCheckUpdate.setEnabled(false);
-        btnCheckUpdate.setText("检测中...");
-        toast("正在连接更新服务器...");
-
-        new Thread(() -> {
-            final String result = fetchServerVersion();
-            runOnUiThread(() -> {
-                btnCheckUpdate.setEnabled(true);
-                btnCheckUpdate.setText("检测更新");
-                toast(result, true);
-            });
-        }).start();
-    }
-
-    
-    private String fetchServerVersion() {
-        String localName = "";
-        int localCode = 0;
-        try {
-            PackageInfo p = getPackageManager().getPackageInfo(getPackageName(), 0);
-            localCode = p.versionCode;
-            localName = p.versionName;
-        } catch (Exception e) {
-            Log.w(TAG, "读取本机版本失败", e);
-        }
-
-        HttpURLConnection conn = null;
-        try {
-            URL url = new URL(UPDATE_BASE_URL + UPDATE_VERSION_FILE);
-            Log.i(TAG, "请求版本信息: " + url);
-            conn = (HttpURLConnection) url.openConnection();
-            conn.setConnectTimeout(5000);
-            conn.setReadTimeout(5000);
-            conn.setRequestMethod("GET");
-            conn.setRequestProperty("User-Agent", "ADBManager/" + localName);
-            int httpCode = conn.getResponseCode();
-            if (httpCode != HttpURLConnection.HTTP_OK) {
-                Log.w(TAG, "版本接口返回: HTTP " + httpCode);
-                return "更新服务器异常(HTTP " + httpCode + ")";
-            }
-
-            BufferedReader br = new BufferedReader(
-                    new InputStreamReader(conn.getInputStream(), "UTF-8"));
-            StringBuilder sb = new StringBuilder();
-            String line;
-            while ((line = br.readLine()) != null) {
-                sb.append(line);
-            }
-            JSONObject json = new JSONObject(sb.toString());
-            int serverCode = json.optInt("versionCode", 0);
-            String serverName = json.optString("versionName", "");
-            String apkUrl = json.optString("url", "");
-            Log.i(TAG, "本机 v" + localName + "(" + localCode + ") | 服务器 v"
-                    + serverName + "(" + serverCode + ") url=" + apkUrl);
-
-            if (serverCode <= localCode) {
-                return "已是最新版本 (" + localName + ")";
-            }
-            if (apkUrl.isEmpty()) {
-                return "发现新版本 " + serverName + "，但服务器未提供下载地址(占位)";
-            }
-
-            URL apkFullUrl = new URL(apkUrl.contains("://") ? apkUrl : UPDATE_BASE_URL + apkUrl);
-            boolean ok = downloadAndInstall(apkFullUrl);
-            return ok ? "更新完成，已安装 v" + serverName : "更新失败：下载或安装失败，请查看日志";
-        } catch (JSONException e) {
-            Log.e(TAG, "版本信息解析失败", e);
-            return "更新服务器返回格式异常(占位)";
-        } catch (Exception e) {
-            Log.e(TAG, "检测更新失败（更新服务未部署或不可达）", e);
-            return "更新服务不可达，请检查网络或服务器配置(占位)";
-        } finally {
-            if (conn != null) conn.disconnect();
-        }
-    }
-
-    
-    private boolean downloadAndInstall(URL apkUrl) {
-        HttpURLConnection conn = null;
-        File apkFile = new File(getCacheDir(), "update.apk");
-        try {
-            Log.i(TAG, "开始下载: " + apkUrl + " -> " + apkFile);
-            conn = (HttpURLConnection) apkUrl.openConnection();
-            conn.setConnectTimeout(10000);
-            conn.setReadTimeout(30000);
-            conn.setRequestMethod("GET");
-            int httpCode = conn.getResponseCode();
-            if (httpCode != HttpURLConnection.HTTP_OK) {
-                Log.w(TAG, "APK 下载返回 HTTP " + httpCode);
-                return false;
-            }
-            long total = conn.getContentLengthLong();
-            try (InputStream in = conn.getInputStream();
-                 FileOutputStream fos = new FileOutputStream(apkFile)) {
-                byte[] buf = new byte[8192];
-                int n;
-                long done = 0;
-                while ((n = in.read(buf)) != -1) {
-                    fos.write(buf, 0, n);
-                    done += n;
-                }
-                Log.i(TAG, "下载完成 size=" + done + " 服务器声明=" + total);
-            }
-            return silentInstallApk(apkFile.getAbsolutePath());
-        } catch (Exception e) {
-            Log.e(TAG, "下载失败: " + e.getMessage(), e);
-            return false;
-        } finally {
-            if (conn != null) conn.disconnect();
-        }
-    }
-
-    
-    private boolean silentInstallApk(String apkPath) {
-        try {
-            ProcessBuilder pb = new ProcessBuilder("pm", "install", "-r", apkPath);
-            pb.redirectErrorStream(true);
-            java.lang.Process p = pb.start();
-            BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream()));
-            StringBuilder sb = new StringBuilder();
-            String line;
-            while ((line = br.readLine()) != null) {
-                sb.append(line).append("\n");
-                Log.i(TAG, "pm install: " + line);
-            }
-            int code = p.waitFor();
-            String output = sb.toString();
-            Log.i(TAG, "pm install exit=" + code + " output=" + output);
-            return code == 0 && output.contains("Success");
-        } catch (Exception e) {
-            Log.e(TAG, "pm install 执行失败: " + e.getMessage(), e);
-            return false;
-        }
-    }
-
     private void startUsbPolling() {
         stopUsbPolling();
         usbPollRunnable = new Runnable() {
@@ -990,11 +922,15 @@ public class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         stopUsbPolling();
+        // 与系统配对弹窗一致：离开页面即结束本次配对，配对端口不再有效
+        if (pairingDialog != null) closePairingDialog(true);
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (pairingDialog != null) closePairingDialog(true);
+        dialogHandler.removeCallbacks(pairingCleanupRunnable);
         if (pairingHelper != null) {
             pairingHelper.stopPairing();
         }

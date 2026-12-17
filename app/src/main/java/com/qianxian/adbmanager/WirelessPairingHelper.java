@@ -42,6 +42,12 @@ public class WirelessPairingHelper {
     public static final String EXTRA_PAIRING_CODE = "pairing_code";
     public static final String EXTRA_ADB_PORT = "adb_port";
 
+    /** AdbManager.WIRELESS_STATUS_FAIL：配对失败 */
+    public static final int STATUS_FAIL = 0;
+    /** AdbManager.WIRELESS_STATUS_SUCCESS：配对握手成功（此时尚未建立 adb 连接） */
+    public static final int STATUS_SUCCESS = 1;
+    /** AdbManager.WIRELESS_STATUS_CANCELED：配对被取消 */
+    public static final int STATUS_CANCELED = 2;
     /** AdbManager.WIRELESS_STATUS_PAIRING_CODE：配对结果广播，带 pairing_code */
     public static final int STATUS_PAIRING_CODE = 3;
     /** AdbManager.WIRELESS_STATUS_ADB_PORT：配对结果广播，带配对端口 adb_port */
@@ -56,7 +62,7 @@ public class WirelessPairingHelper {
     private static final long PAIRING_TIMEOUT_MS = 15000;
     private static final long PORT_FALLBACK_DELAY_MS = 1200;
     /** 配对码已给出后的最长保留时间：给电脑留出执行 `adb pair` 的窗口，到期自动取消配对。 */
-    private static final long PAIRING_LINGER_MS = 180000;
+    public static final long PAIRING_LINGER_MS = 180000;
 
     public interface PairingCallback {
         void onPairingCode(String code, int port);
@@ -65,6 +71,14 @@ public class WirelessPairingHelper {
 
         /** 客户端完成配对并建立连接。ip 为对端 IP，可能为 null。 */
         default void onPaired(String ip) {
+        }
+
+        /** 配对信息保留时间到期，配对服务即将被关闭。 */
+        default void onPairingExpired() {
+        }
+
+        /** 配对握手成功（系统已认可对端密钥，但客户端可能还没发起 adb 连接）。 */
+        default void onPairingSuccess() {
         }
 
         /** 拿到 mDNS 上真实的配对服务名（二维码要用它，不能靠拼字符串猜）。 */
@@ -120,8 +134,7 @@ public class WirelessPairingHelper {
                 // 到期再收尾（否则配对服务会一直开着，等于长期暴露一个配对入口）。
                 Log.w(TAG, "超时未等到配对端口广播，使用当前已知端口=" + pairingPort);
                 notifyCode(pairingCode, pairingPort);
-                lingerRunnable = this::stopPairing;
-                handler.postDelayed(lingerRunnable, PAIRING_LINGER_MS);
+                scheduleLinger();
             } else {
                 // 连码都没拿到：这次配对已经没有意义，必须 disablePairing 收尾
                 onError("系统未在超时内返回配对码（需 Android 11+ 且已开启开发者选项）");
@@ -154,6 +167,12 @@ public class WirelessPairingHelper {
         handler.removeCallbacks(portFallbackRunnable);
         handler.removeCallbacks(lingerRunnable);
         stopPortDiscovery();
+        stopPairingService();
+        unregister();
+    }
+
+    /** 只关闭系统配对服务，保留广播监听以便继续接收配对后的 CONNECTED 事件。 */
+    public void stopPairingService() {
         try {
             Object svc = getAdbManagerBinder();
             if (svc != null) {
@@ -163,7 +182,6 @@ public class WirelessPairingHelper {
         } catch (Exception e) {
             Log.e(TAG, "disablePairing 失败", e);
         }
-        unregister();
     }
 
     /**
@@ -179,6 +197,20 @@ public class WirelessPairingHelper {
                 + " pairing_code=" + code + " adb_port=" + port);
 
         boolean isPairingResult = ACTION_WIRELESS_PAIRING_RESULT.equals(action);
+
+        // 配对结果广播里的成功/失败/取消：系统已完成（或终止）密钥交换，
+        // 原生 Settings 就是收到 SUCCESS 后立刻关掉配对弹窗。
+        if (isPairingResult) {
+            if (status == STATUS_SUCCESS) {
+                Log.i(TAG, "配对握手成功");
+                if (callback != null) callback.onPairingSuccess();
+                return;
+            }
+            if (status == STATUS_FAIL || status == STATUS_CANCELED) {
+                onError(status == STATUS_CANCELED ? "配对已取消" : "配对失败");
+                return;
+            }
+        }
 
         // 有客户端连上即视为本次配对成功，交给上层记录设备。
         // AOSP 里 CONNECTED=5；少数 ROM 会在状态广播上发 4（ADB_PORT），这里一并接受，
@@ -217,9 +249,21 @@ public class WirelessPairingHelper {
             handler.removeCallbacks(timeoutRunnable);
             handler.removeCallbacks(portFallbackRunnable);
             stopPortDiscovery();
+            scheduleLinger();
         }
         Log.i(TAG, "回调配对信息: code=" + code + " port=" + port);
         callback.onPairingCode(code, port);
+    }
+
+    /** 配对信息给出后开始倒计时，到期通知上层并关闭配对服务。 */
+    private void scheduleLinger() {
+        handler.removeCallbacks(lingerRunnable);
+        lingerRunnable = () -> {
+            Log.w(TAG, "配对信息已超时，关闭配对服务");
+            if (callback != null) callback.onPairingExpired();
+            stopPairing();
+        };
+        handler.postDelayed(lingerRunnable, PAIRING_LINGER_MS);
     }
 
     /** 兜底：系统未广播配对端口时，从 mDNS(_adb-tls-pairing._tcp) 发现本机配对端口 */

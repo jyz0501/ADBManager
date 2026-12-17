@@ -11,8 +11,11 @@ import android.util.Log;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.lang.reflect.Method;
+import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 无线 ADB 的公共控制入口：Service 与 Activity 共用同一份实现。
@@ -122,34 +125,83 @@ public final class AdbCtl {
     /**
      * 当前连在 adbd 上的客户端 IP。
      *
-     * 优先 `netstat -tn`；部分 ROM（含部分车机）的 toybox 不带 netstat，
-     * 此时回退解析 `/proc/net/tcp`（state=01 即 ESTABLISHED）。
+     * 优先解析 /proc/net/tcp 与 /proc/net/tcp6（state=01 即 ESTABLISHED）：
+     * 部分车机的 netstat 会把 IPv4-mapped 地址截断（如 192.168.31.6 显示成 192.168.31），
+     * /proc 里的十六进制地址是完整的。netstat 仅作兜底。
      */
     public static java.util.List<String> activeClients() {
         java.util.List<String> out = new java.util.ArrayList<>();
         java.util.Set<String> ports = adbdPorts();
         if (ports.isEmpty()) return out;
 
-        List<String> lines = shell("netstat", "-tn");
-        if (lines.isEmpty()) {
-            lines = readLines(PROC_NET_TCP);
-        } else {
-            for (String line : lines) {
-                if (!line.contains("ESTABLISHED")) continue;
-                String[] f = line.trim().split("\\s+");
-                if (f.length < 5) continue;
-                collectClient(f[3], f[4], ports, out);
-            }
-            return out;
-        }
-
-        for (String line : lines) {
-            // /proc/net/tcp 格式： sl local_address rem_address st ...
+        List<String> procLines = new ArrayList<>(readLines(PROC_NET_TCP));
+        procLines.addAll(readLines("/proc/net/tcp6"));
+        for (String line : procLines) {
+            // 格式： sl local_address rem_address st ...
             String[] f = line.trim().split("\\s+");
             if (f.length < 4 || !"01".equals(f[3])) continue;
             collectClient(hexToIpPort(f[1]), hexToIpPort(f[2]), ports, out);
         }
+        if (!out.isEmpty()) return out;
+
+        List<String> lines = shell("netstat", "-tn");
+        for (String line : lines) {
+            if (!line.contains("ESTABLISHED")) continue;
+            String[] f = line.trim().split("\\s+");
+            if (f.length < 5) continue;
+            collectClient(f[3], f[4], ports, out);
+        }
         return out;
+    }
+
+    /**
+     * 最近一次认证通过的客户端名称，例如 `Administrator@WIN11`。
+     *
+     * 系统 dumpsys 会同时给出最近使用的密钥指纹和每条已授权密钥的名称，
+     * 指纹算法与 AOSP 一致：公钥做 base64 解码后取 MD5，转大写十六进制（不带冒号）。
+     */
+    public static String lastClientLabel() {
+        List<String> lines = shell("dumpsys", "adb");
+        String lastFingerprint = "";
+        for (String line : lines) {
+            int i = line.indexOf("last_key_received=");
+            if (i >= 0) {
+                lastFingerprint = line.substring(i + "last_key_received=".length())
+                        .trim().replace(":", "").toUpperCase(Locale.US);
+                break;
+            }
+        }
+        if (lastFingerprint.isEmpty()) return "";
+
+        for (String line : lines) {
+            String s = line.trim();
+            if (s.startsWith("user_keys=")) s = s.substring("user_keys=".length()).trim();
+            String[] f = s.split("\\s+");
+            if (f.length < 2 || f[0].length() < 100) continue;
+            if (!lastFingerprint.equals(fingerprint(f[0]))) continue;
+            StringBuilder label = new StringBuilder();
+            for (int i = 1; i < f.length; i++) {
+                if (label.length() > 0) label.append(' ');
+                label.append(f[i]);
+            }
+            return label.toString();
+        }
+        return "";
+    }
+
+    private static String fingerprint(String base64Key) {
+        try {
+            byte[] digest = MessageDigest.getInstance("MD5")
+                    .digest(Base64.getDecoder().decode(base64Key));
+            char[] hex = "0123456789ABCDEF".toCharArray();
+            StringBuilder sb = new StringBuilder(digest.length * 2);
+            for (byte b : digest) {
+                sb.append(hex[(b >> 4) & 0xF]).append(hex[b & 0xF]);
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     /** 是否已有客户端连在 adbd 上（有则不能重启 adbd，否则会掐断连接）。 */
@@ -169,23 +221,55 @@ public final class AdbCtl {
         String peerIp = peer.substring(0, pi);
         // 去掉 IPv6 映射前缀，便于阅读
         if (peerIp.startsWith("::ffff:")) peerIp = peerIp.substring(7);
-        if (!peerIp.equals("127.0.0.1") && !out.contains(peerIp)) out.add(peerIp);
+        if (peerIp.equals("127.0.0.1") || peerIp.equals("::1")) return;
+        if (!out.contains(peerIp)) out.add(peerIp);
     }
 
-    /** /proc/net/tcp 里的 "010310AC:8AE0" → "1.3.16.172:35552"。 */
+    /** /proc/net/tcp(6) 里的 "010310AC:8AE0" → "1.3.16.172:35552"。 */
     private static String hexToIpPort(String hex) {
         if (hex == null) return "";
         int i = hex.indexOf(':');
         if (i < 0) return "";
         try {
-            long ip = Long.parseLong(hex.substring(0, i), 16);
+            String addr = hex.substring(0, i);
             int port = Integer.parseInt(hex.substring(i + 1), 16);
-            // 地址在文件里是小端序
+            if (addr.length() == 32) return hex6ToIp(addr) + ":" + port;
+            long ip = Long.parseLong(addr, 16);
+            // IPv4 地址在文件里是小端序
             return (ip & 0xFF) + "." + ((ip >> 8) & 0xFF) + "." + ((ip >> 16) & 0xFF)
                     + "." + ((ip >> 24) & 0xFF) + ":" + port;
         } catch (NumberFormatException e) {
             return "";
         }
+    }
+
+    /** /proc/net/tcp6 的 32 位十六进制地址 → IPv4 映射地址或 IPv6 文本。 */
+    private static String hex6ToIp(String addr) {
+        byte[] raw = new byte[16];
+        for (int i = 0; i < 16; i++) {
+            raw[i] = (byte) Integer.parseInt(addr.substring(i * 2, i * 2 + 2), 16);
+        }
+        // 每个 4 字节字在内核里按小端存放，逐字反转
+        byte[] b = new byte[16];
+        for (int w = 0; w < 4; w++) {
+            for (int j = 0; j < 4; j++) b[w * 4 + j] = raw[w * 4 + 3 - j];
+        }
+        boolean allZero = true;
+        for (int i = 0; i < 15; i++) if (b[i] != 0) { allZero = false; break; }
+        if (allZero && b[15] == 1) return "::1";
+        boolean mapped = true;
+        for (int i = 0; i < 10; i++) if (b[i] != 0) { mapped = false; break; }
+        if (mapped && b[10] == (byte) 0xFF && b[11] == (byte) 0xFF) {
+            return (b[12] & 0xFF) + "." + (b[13] & 0xFF) + "."
+                    + (b[14] & 0xFF) + "." + (b[15] & 0xFF);
+        }
+        StringBuilder sb = new StringBuilder(39);
+        for (int i = 0; i < 8; i++) {
+            if (i > 0) sb.append(':');
+            int v = ((b[i * 2] & 0xFF) << 8) | (b[i * 2 + 1] & 0xFF);
+            sb.append(Integer.toHexString(v));
+        }
+        return sb.toString();
     }
 
     private static List<String> readLines(String path) {
