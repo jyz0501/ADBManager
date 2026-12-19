@@ -61,6 +61,8 @@ public class WirelessPairingHelper {
     private static final String NSD_PAIRING_SERVICE_TYPE = "_adb-tls-pairing._tcp";
     private static final long PAIRING_TIMEOUT_MS = 15000;
     private static final long PORT_FALLBACK_DELAY_MS = 1200;
+    /** 先 disable 旧会话后，给系统留出收尾时间再请求新码，否则新请求会被旧会话吞掉。 */
+    private static final long ENABLE_DELAY_MS = 400;
     /** 配对码已给出后的最长保留时间：给电脑留出执行 `adb pair` 的窗口，到期自动取消配对。 */
     public static final long PAIRING_LINGER_MS = 180000;
 
@@ -94,6 +96,8 @@ public class WirelessPairingHelper {
     private Runnable timeoutRunnable;
     private Runnable portFallbackRunnable;
     private Runnable lingerRunnable;
+    /** 延迟请求系统生成新码的任务；配对被取消时要一并撤掉，避免取消后仍触发新会话。 */
+    private Runnable enableRunnable;
 
     private String pairingCode;
     private int pairingPort = -1;
@@ -109,7 +113,14 @@ public class WirelessPairingHelper {
         this.context = ctx.getApplicationContext();
     }
 
-    /** 启动配对：开启无线调试 -> 请求生成配对码 -> 等待系统广播（配对码 / 配对端口） */
+    /**
+     * 启动配对：先关掉系统侧可能残留的旧配对会话 -> 开启无线调试 -> 请求生成新码 -> 等待系统广播。
+     *
+     * 关键：系统配对会话由 adbd 独立管理、自带约 3 分钟生命周期。若旧会话未结束就再次调用
+     * enablePairingByPairingCode()，系统会认为配对已在进行中而不再生成新码、也不再广播，
+     * 弹窗便会一直停在「生成中」。因此每次开始都必须先 disablePairing 清掉旧会话，
+     * 并给 adbd 留出收尾时间后再请求新码。
+     */
     public void startPairing(PairingCallback cb) {
         this.callback = cb;
         this.pairingCode = null;
@@ -117,6 +128,11 @@ public class WirelessPairingHelper {
         this.codeNotified = false;
         this.pairedNotified = false;
         this.pairingServiceName = null;
+
+        // 清掉上一次配对残留的会话与回调：先关系统配对服务，再留出时间让 adbd 收尾。
+        // 必须在 registerReceiver 之前做，避免旧广播在本次回调里串味。
+        stopPairingService();
+        Log.i(TAG, "已请求关闭旧配对会话，等待 adbd 收尾后生成新码");
 
         try {
             android.provider.Settings.Global.putInt(
@@ -142,19 +158,22 @@ public class WirelessPairingHelper {
         };
         handler.postDelayed(timeoutRunnable, PAIRING_TIMEOUT_MS);
 
-        try {
-            Object svc = getAdbManagerBinder();
-            if (svc == null) {
-                onError("无法获取 adb 系统服务（需要 system 签名）");
-                return;
+        enableRunnable = () -> {
+            try {
+                Object svc = getAdbManagerBinder();
+                if (svc == null) {
+                    onError("无法获取 adb 系统服务（需要 system 签名）");
+                    return;
+                }
+                Method m = svc.getClass().getMethod("enablePairingByPairingCode");
+                m.invoke(svc);
+                Log.i(TAG, "已请求系统生成新配对码，等待系统广播...");
+            } catch (Exception e) {
+                Log.e(TAG, "enablePairingByPairingCode 失败", e);
+                onError("调用系统配对服务失败: " + e.getMessage());
             }
-            Method m = svc.getClass().getMethod("enablePairingByPairingCode");
-            m.invoke(svc);
-            Log.i(TAG, "已请求系统生成无线调试配对码，等待系统广播...");
-        } catch (Exception e) {
-            Log.e(TAG, "enablePairingByPairingCode 失败", e);
-            onError("调用系统配对服务失败: " + e.getMessage());
-        }
+        };
+        handler.postDelayed(enableRunnable, ENABLE_DELAY_MS);
     }
 
     /** mDNS 上真实的配对服务名；尚未发现到时返回 null（调用方用 `adb-<serial>` 兜底）。 */
@@ -166,6 +185,7 @@ public class WirelessPairingHelper {
         handler.removeCallbacks(timeoutRunnable);
         handler.removeCallbacks(portFallbackRunnable);
         handler.removeCallbacks(lingerRunnable);
+        handler.removeCallbacks(enableRunnable);
         stopPortDiscovery();
         stopPairingService();
         unregister();
@@ -365,6 +385,11 @@ public class WirelessPairingHelper {
     }
 
     private void registerReceiver() {
+        // 防御性注销，避免上一次会话的接收器残留导致重复注册 / 广播串味。
+        if (receiver != null) {
+            try { context.unregisterReceiver(receiver); } catch (Exception ignore) {}
+            receiver = null;
+        }
         receiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context c, Intent intent) {
@@ -387,6 +412,7 @@ public class WirelessPairingHelper {
         handler.removeCallbacks(timeoutRunnable);
         handler.removeCallbacks(portFallbackRunnable);
         handler.removeCallbacks(lingerRunnable);
+        handler.removeCallbacks(enableRunnable);
         stopPortDiscovery();
         if (receiver != null) {
             try { context.unregisterReceiver(receiver); } catch (Exception ignore) {}

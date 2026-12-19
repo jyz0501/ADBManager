@@ -922,7 +922,16 @@ public class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         stopUsbPolling();
-        // 与系统配对弹窗一致：离开页面即结束本次配对，配对端口不再有效
+        // 不能在这里关闭配对：系统弹出的「允许通过此网络进行无线调试」确认框会让本页
+        // 短暂 onPause，但它不是用户离开页面。若此时 closePairingDialog(true) 会注销
+        // 广播接收器并 disablePairing，而系统配对服务是异步启动的，随后发出的配对码
+        // 就再也收不到，重开时又因旧会话未结束拿不到新码。真正离开放到 onStop 处理。
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        // 与系统配对弹窗一致：真正离开页面即结束本次配对，配对端口不再有效
         if (pairingDialog != null) closePairingDialog(true);
     }
 
