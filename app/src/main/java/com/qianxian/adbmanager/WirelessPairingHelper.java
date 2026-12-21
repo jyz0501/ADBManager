@@ -48,14 +48,10 @@ public class WirelessPairingHelper {
     public static final int STATUS_SUCCESS = 1;
     /** AdbManager.WIRELESS_STATUS_CANCELED：配对被取消 */
     public static final int STATUS_CANCELED = 2;
-    /** AdbManager.WIRELESS_STATUS_PAIRING_CODE：配对结果广播，带 pairing_code */
-    public static final int STATUS_PAIRING_CODE = 3;
     /** AdbManager.WIRELESS_STATUS_ADB_PORT：配对结果广播，带配对端口 adb_port */
     public static final int STATUS_ADB_PORT = 4;
     /** AdbManager.WIRELESS_STATUS_CONNECTED：连接状态广播，客户端已连上 */
     public static final int STATUS_CONNECTED = 5;
-    /** AdbManager.WIRELESS_STATUS_DISCONNECTED：连接状态广播，客户端已断开 */
-    public static final int STATUS_DISCONNECTED = 0;
 
     /** 配对服务在 mDNS 上注册的类型，用于兜底获取配对端口 */
     private static final String NSD_PAIRING_SERVICE_TYPE = "_adb-tls-pairing._tcp";

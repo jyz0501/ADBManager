@@ -99,9 +99,7 @@ bash ./build.sh
 SHA-256: C8A2E9BCCF597C2FB6DC66BEE293FC13F2FC47EC77BC6B2B0D52C11F51192AB8
 ```
 
-- 首次构建自动下载到 `sign/`（已 `.gitignore`，不入库），后续复用；
-- 想明确「只用公签」、不想被 `sign/` 里别的文件影响：`USE_AOSP_TESTKEY=1 bash ./build.sh`
-  （公签会单独缓存在 `sign/aosp/`，且下载后按上面的指纹校验，下载错文件会直接报错）；
+- 首次构建自动下载到 `sign/aosp/`（已 `.gitignore`，不入库），后续复用，下载后按上面的指纹校验，下载错文件会直接报错；
 - 想换源：`AOSP_KEY_BASE`（备用源 `AOSP_KEY_BASE_MIRROR`）；
 - 构建时会打印所用证书的 SHA-256，**并对产物做回验**（v1+v2 均有效、指纹一致），不一致直接构建失败——避免「以为换了 key，产物其实还是旧的」。
 

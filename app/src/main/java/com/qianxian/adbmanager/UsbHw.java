@@ -50,8 +50,6 @@ public final class UsbHw {
     private static volatile List<Controller> cached;
 
     public static final class Controller {
-        /** /sys/class/udc 下的名字，如 a600000.dwc3。 */
-        public final String udc;
         /** 去掉后缀的基名，如 a600000。 */
         public final String base;
         /** 角色节点路径，如 /sys/devices/platform/soc/a600000.ssusb/mode。 */
@@ -59,14 +57,9 @@ public final class UsbHw {
         /** 当前角色：peripheral / host；空串表示读不到。 */
         public String mode = "";
 
-        Controller(String udc, String base, String modePath) {
-            this.udc = udc;
+        Controller(String base, String modePath) {
             this.base = base;
             this.modePath = modePath;
-        }
-
-        public boolean isPeripheral() {
-            return MODE_PERIPHERAL.equals(mode);
         }
 
         public boolean isHost() {
@@ -160,7 +153,7 @@ public final class UsbHw {
             if (base.isEmpty()) continue;
             String path = resolveModePath(base);
             if (path == null) continue;
-            Controller c = new Controller(udc, base, path);
+            Controller c = new Controller(base, path);
             c.mode = readMode(c);
             out.add(c);
         }
@@ -172,7 +165,7 @@ public final class UsbHw {
                 String base = stripSuffix(node);
                 String path = resolveModePath(base);
                 if (path == null) continue;
-                Controller c = new Controller(node, base, path);
+                Controller c = new Controller(base, path);
                 c.mode = readMode(c);
                 out.add(c);
             }
