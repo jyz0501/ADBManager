@@ -45,7 +45,7 @@
                 android:id="@+id/tv_status"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="ADB: 检测中..."
+                android:text="@string/status_checking"
                 android:textSize="24sp"
                 android:textColor="#FFFFFF"
                 android:textStyle="bold"/>
@@ -54,7 +54,7 @@
                 android:id="@+id/tv_subtitle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="系统级 ADB 管理"
+                android:text="@string/subtitle"
                 android:textSize="12sp"
                 android:textColor="#888888"
                 android:layout_marginTop="1dp"/>
@@ -105,7 +105,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="USB 调试"
+                android:text="@string/usb_debugging"
                 android:textSize="18sp"
                 android:textColor="#FFFFFF"
                 android:textStyle="bold"/>
@@ -121,7 +121,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="USB 调试"
+                    android:text="@string/usb_debugging"
                     android:textSize="15sp"
                     android:textColor="#FFFFFF"/>
 
@@ -134,8 +134,8 @@
                     android:thumb="@drawable/switch_thumb"
                     android:thumbTextPadding="8dp"
                     android:showText="true"
-                    android:textOn="开"
-                    android:textOff="关"
+                    android:textOn="@string/switch_on"
+                    android:textOff="@string/switch_off"
                     android:textSize="14sp"
                     android:textColor="#FFFFFF"/>
             </LinearLayout>
@@ -144,7 +144,7 @@
                 android:id="@+id/btn_revoke_usb_auth"
                 android:layout_width="match_parent"
                 android:layout_height="42dp"
-                android:text="撤销 USB 调试授权"
+                android:text="@string/revoke_usb_auth"
                 android:textSize="15sp"
                 android:background="@drawable/btn_rounded"
                 android:backgroundTint="#424242"
@@ -155,7 +155,7 @@
                 android:id="@+id/tv_usb_detail"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="底层: 检测中..."
+                android:text="@string/usb_detail_checking"
                 android:textSize="12sp"
                 android:textColor="#888888"
                 android:layout_marginTop="6dp"/>
@@ -181,7 +181,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="无线 ADB"
+                android:text="@string/wireless_adb"
                 android:textSize="18sp"
                 android:textColor="#FFFFFF"
                 android:textStyle="bold"/>
@@ -197,7 +197,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="无线 ADB（动态端口）"
+                    android:text="@string/wireless_adb_dynamic"
                     android:textSize="15sp"
                     android:textColor="#FFFFFF"/>
 
@@ -210,8 +210,8 @@
                     android:thumb="@drawable/switch_thumb"
                     android:thumbTextPadding="8dp"
                     android:showText="true"
-                    android:textOn="开"
-                    android:textOff="关"
+                    android:textOn="@string/switch_on"
+                    android:textOff="@string/switch_off"
                     android:textSize="14sp"
                     android:textColor="#FFFFFF"/>
             </LinearLayout>
@@ -227,7 +227,7 @@
                 android:id="@+id/tv_wireless_status"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="状态: 未开启"
+                android:text="@string/status_off"
                 android:textSize="13sp"
                 android:textColor="#888888"/>
 
@@ -235,7 +235,7 @@
                 android:id="@+id/tv_ip_port"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="IP: 等待获取..."
+                android:text="@string/ip_waiting"
                 android:textSize="20sp"
                 android:textColor="#4CAF50"
                 android:textStyle="bold"
@@ -245,7 +245,7 @@
                 android:id="@+id/tv_wifi_clients"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="无线客户端: 检测中..."
+                android:text="@string/wifi_clients_checking"
                 android:textSize="13sp"
                 android:textColor="#888888"
                 android:layout_marginTop="6dp"/>
@@ -260,7 +260,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="配对设备"
+                android:text="@string/pair_device"
                 android:textSize="18sp"
                 android:textColor="#FFFFFF"
                 android:textStyle="bold"/>
@@ -268,7 +268,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="用手机扫码，或输入配对码完成配对"
+                android:text="@string/pair_hint"
                 android:textSize="12sp"
                 android:textColor="#888888"
                 android:layout_marginTop="2dp"/>
@@ -277,7 +277,7 @@
                 android:id="@+id/btn_pair_qr"
                 android:layout_width="match_parent"
                 android:layout_height="42dp"
-                android:text="使用二维码配对设备"
+                android:text="@string/pair_by_qr"
                 android:textSize="15sp"
                 android:background="@drawable/btn_rounded"
                 android:backgroundTint="#1976D2"
@@ -288,7 +288,7 @@
                 android:id="@+id/btn_gen_pair"
                 android:layout_width="match_parent"
                 android:layout_height="42dp"
-                android:text="使用配对码配对设备"
+                android:text="@string/pair_by_code"
                 android:textSize="15sp"
                 android:background="@drawable/btn_rounded"
                 android:backgroundTint="#424242"
@@ -316,7 +316,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="已配对的设备"
+                android:text="@string/paired_devices"
                 android:textSize="16sp"
                 android:textColor="#FFFFFF"
                 android:textStyle="bold"/>
@@ -332,7 +332,7 @@
                 android:id="@+id/tv_paired_empty"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="暂无已配对的设备"
+                android:text="@string/paired_empty"
                 android:textSize="13sp"
                 android:textColor="#888888"
                 android:layout_marginTop="2dp"/>
@@ -345,7 +345,7 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="抖音@大伦哥cdm"
+                android:text="@string/author"
                 android:textSize="12sp"
                 android:textColor="#555555"
                 android:gravity="center"
@@ -355,7 +355,7 @@
                 android:id="@+id/btn_exit"
                 android:layout_width="match_parent"
                 android:layout_height="42dp"
-                android:text="退出"
+                android:text="@string/exit"
                 android:textSize="15sp"
                 android:background="@drawable/btn_rounded"
                 android:backgroundTint="#424242"

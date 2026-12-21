@@ -420,25 +420,25 @@ public final class AdbCtl {
      *
      * @return null 表示成功；否则返回失败原因
      */
-    public static String revokeUsbDebuggingKeys() {
+    public static String revokeUsbDebuggingKeys(android.content.Context ctx) {
         try {
             Class<?> sm = Class.forName("android.os.ServiceManager");
             IBinder binder = (IBinder) sm.getMethod("getService", String.class).invoke(null, "adb");
-            if (binder == null) return "无法获取 adb 系统服务";
+            if (binder == null) return ctx.getString(R.string.err_no_adb_service);
 
             Class<?> stub = Class.forName("android.debug.IAdbManager$Stub");
             Object svc = stub.getMethod("asInterface", IBinder.class).invoke(null, binder);
-            if (svc == null) return "无法获取 IAdbManager";
+            if (svc == null) return ctx.getString(R.string.err_no_adbmanager);
 
             Method clear = svc.getClass().getMethod("clearDebuggingKeys");
             clear.invoke(svc);
             Log.i(TAG, "已清空 USB 调试授权(adb_keys)");
             return null;
         } catch (NoSuchMethodException e) {
-            return "系统不支持该接口(需 Android 11+)";
+            return ctx.getString(R.string.err_no_interface);
         } catch (Exception e) {
             Log.e(TAG, "clearDebuggingKeys 失败", e);
-            return "调用失败: " + e.getMessage();
+            return ctx.getString(R.string.err_call_failed, e.getMessage());
         }
     }
 
@@ -479,19 +479,19 @@ public final class AdbCtl {
      *
      * @return null 表示成功；否则返回失败原因
      */
-    public static String unpairDevice(String key) {
-        if (key == null || key.isEmpty()) return "缺少配对凭证 key";
+    public static String unpairDevice(android.content.Context ctx, String key) {
+        if (key == null || key.isEmpty()) return ctx.getString(R.string.err_no_key);
         try {
             Object svc = adbService();
-            if (svc == null) return "无法获取 adb 系统服务";
+            if (svc == null) return ctx.getString(R.string.err_no_adb_service);
             svc.getClass().getMethod("unpairDevice", String.class).invoke(svc, key);
             Log.i(TAG, "已删除系统侧配对凭证: " + key);
             return null;
         } catch (NoSuchMethodException e) {
-            return "系统不支持 unpairDevice(需 Android 11+)";
+            return ctx.getString(R.string.err_unpair_no_support);
         } catch (Exception e) {
             Log.e(TAG, "unpairDevice 失败", e);
-            return "取消配对失败: " + e.getMessage();
+            return ctx.getString(R.string.err_unpair_failed, e.getMessage());
         }
     }
 
@@ -652,12 +652,12 @@ public final class AdbCtl {
         if (level >= LEVEL_ROLE && port != null) {
             String target = enabled ? UsbHw.MODE_PERIPHERAL : UsbHw.MODE_HOST;
             if (!UsbHw.setMode(port, target)) {
-                warn.append("控制器角色未生效(").append(port.base).append(") ");
+                warn.append(ctx.getString(R.string.warn_role_not_effective, port.base));
             }
         } else if (enabled && port != null && port.isHost()) {
             // 开启时控制器还停在 host，切 composition 不会生效，先拉回 peripheral
             if (!UsbHw.setMode(port, UsbHw.MODE_PERIPHERAL)) {
-                warn.append("控制器仍在 host，无法开启调试 ");
+                warn.append(ctx.getString(R.string.warn_role_host));
             }
         }
 
@@ -691,8 +691,7 @@ public final class AdbCtl {
         // 写完必须回读校验，否则「写了但没生效」会被当成成功（对齐 UsbHw.setMode 的做法）。
         // 刻意放在 adbd 启停之后——部分 ROM 要等 adbd 起来才会把 state 更新过来。
         if (level >= LEVEL_CONFIG && !waitForUsbState(enabled)) {
-            warn.append("composition 未生效(config=").append(sysUsbConfig())
-                    .append(" state=").append(sysUsbState()).append(") ");
+            warn.append(ctx.getString(R.string.warn_composition, sysUsbConfig(), sysUsbState()));
         }
 
         // 判定必须落在「底层真实状态」上，不能只看 adbd 在不在：
@@ -709,12 +708,12 @@ public final class AdbCtl {
                 isAdbServiceRunning(), usbActive, adbOk));
         if (!adbOk) {
             if (keepAdbd) {
-                warn.append("无线 ADB 依赖的 adbd 未存活，无线已中断 ");
+                warn.append(ctx.getString(R.string.warn_wireless_adbd_dead));
             } else {
-                warn.append("USB 调试未真正").append(enabled ? "开启" : "关闭")
-                        .append("(config=").append(sysUsbConfig())
-                        .append(" state=").append(sysUsbState())
-                        .append(" adbd=").append(isAdbServiceRunning() ? "在跑" : "已停").append(") ");
+                warn.append(ctx.getString(R.string.warn_usb_not,
+                        ctx.getString(enabled ? R.string.adb_switched_on : R.string.adb_switched_off),
+                        sysUsbConfig(), sysUsbState(),
+                        ctx.getString(isAdbServiceRunning() ? R.string.usb_detail_running : R.string.usb_detail_stopped)));
             }
         }
 
@@ -749,7 +748,7 @@ public final class AdbCtl {
             startAdbd();
             sleep(600);
             if (!isAdbServiceRunning()) {
-                String extra = "adbd 未能拉起，无线 ADB 已中断";
+                String extra = ctx.getString(R.string.warn_adbd_down);
                 err = (err == null || err.isEmpty()) ? extra : err + extra;
             }
         }

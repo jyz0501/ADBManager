@@ -105,7 +105,7 @@ public class AdbService extends Service {
     /** Android 12+ 起后台不能裸 startService，必须尽快切到前台，否则会被系统判为 ANR/停止。 */
     private void runCatchingForeground() {
         try {
-            Notification noti = AdbCtl.buildNotification(this, "无线 ADB 状态监听中", null);
+            Notification noti = AdbCtl.buildNotification(this, getString(R.string.noti_wireless_monitor), null);
             startForeground(AdbCtl.NOTI_ID, noti);
         } catch (Exception e) {
             Log.w(TAG, "切换到前台失败（可能是受限 ROM），继续以普通服务运行: " + e.getMessage());
@@ -144,7 +144,7 @@ public class AdbService extends Service {
 
                 if (baselineEstablished) {
                     if (lastUsbAdbState != currentUsb) {
-                        String msg = currentUsb == 1 ? "USB ADB 已开启" : "USB ADB 已关闭";
+                        String msg = getString(currentUsb == 1 ? R.string.toast_usb_adb_on : R.string.toast_usb_adb_off);
                         Log.i(TAG, "状态变化: " + msg);
                         showToast(msg);
                     }
@@ -152,7 +152,7 @@ public class AdbService extends Service {
                     boolean wasOn = AdbCtl.isPortEnabled(lastWirelessPort);
                     boolean nowOn = AdbCtl.isPortEnabled(currentPort);
                     if (wasOn != nowOn) {
-                        String msg = nowOn ? "无线 ADB 已开启" : "无线 ADB 已关闭";
+                        String msg = getString(nowOn ? R.string.toast_wireless_adb_on : R.string.toast_wireless_adb_off);
                         Log.i(TAG, "状态变化: " + msg + "(port=" + currentPort + ")");
                         showToast(msg);
                     }
@@ -196,11 +196,11 @@ public class AdbService extends Service {
         String text;
         boolean desired = AdbCtl.isWirelessDesired(this);
         if (AdbCtl.isPortEnabled(port) && desired) {
-            text = "无线 ADB 已开启：" + port;
+            text = getString(R.string.noti_wireless_on, port);
         } else if (desired) {
-            text = "无线 ADB 待恢复（掉线后会自动重开）";
+            text = getString(R.string.noti_wireless_restore);
         } else {
-            text = "无线 ADB 未开启";
+            text = getString(R.string.noti_wireless_off);
         }
         if (text.equals(lastNotiText)) return;
         lastNotiText = text;

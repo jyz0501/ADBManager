@@ -153,7 +153,7 @@ public class WirelessPairingHelper {
                 scheduleLinger();
             } else {
                 // 连码都没拿到：这次配对已经没有意义，必须 disablePairing 收尾
-                onError("系统未在超时内返回配对码（需 Android 11+ 且已开启开发者选项）");
+                onError(context.getString(R.string.err_no_code_timeout));
             }
         };
         handler.postDelayed(timeoutRunnable, PAIRING_TIMEOUT_MS);
@@ -162,7 +162,7 @@ public class WirelessPairingHelper {
             try {
                 Object svc = getAdbManagerBinder();
                 if (svc == null) {
-                    onError("无法获取 adb 系统服务（需要 system 签名）");
+                    onError(context.getString(R.string.err_no_service_signature));
                     return;
                 }
                 Method m = svc.getClass().getMethod("enablePairingByPairingCode");
@@ -170,7 +170,7 @@ public class WirelessPairingHelper {
                 Log.i(TAG, "已请求系统生成新配对码，等待系统广播...");
             } catch (Exception e) {
                 Log.e(TAG, "enablePairingByPairingCode 失败", e);
-                onError("调用系统配对服务失败: " + e.getMessage());
+                onError(context.getString(R.string.err_call_pair_failed, e.getMessage()));
             }
         };
         handler.postDelayed(enableRunnable, ENABLE_DELAY_MS);
@@ -227,7 +227,7 @@ public class WirelessPairingHelper {
                 return;
             }
             if (status == STATUS_FAIL || status == STATUS_CANCELED) {
-                onError(status == STATUS_CANCELED ? "配对已取消" : "配对失败");
+                onError(context.getString(status == STATUS_CANCELED ? R.string.pair_canceled : R.string.pair_failed));
                 return;
             }
         }

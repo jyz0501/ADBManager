@@ -253,7 +253,7 @@ public class MainActivity extends Activity {
             final String wifiText;
             final int wifiColor;
             if (clients.isEmpty()) {
-                wifiText = "无线客户端: 无连接";
+                wifiText = getString(R.string.wifi_clients_none);
                 wifiColor = Color.parseColor("#888888");
             } else {
                 java.util.List<String> shown = new java.util.ArrayList<>(clients);
@@ -264,8 +264,8 @@ public class MainActivity extends Activity {
                 }
                 String joined = android.text.TextUtils.join(", ", shown);
                 wifiText = clients.size() == 1 && !label.isEmpty()
-                        ? "无线客户端: 1 个 " + joined
-                        : "无线客户端: " + clients.size() + " 个 (" + joined + ")";
+                        ? getString(R.string.wifi_clients_one, joined)
+                        : getString(R.string.wifi_clients_many, joined, clients.size());
                 wifiColor = Color.parseColor("#27AE60");
             }
 
@@ -292,7 +292,7 @@ public class MainActivity extends Activity {
         // 开关先回到拨动前的状态：真实状态没确认前不假装已经生效
         setSwitchChecked(swAdb, !target);
         swAdb.setEnabled(false);
-        tvStatus.setText("ADB: " + (target ? "开启中..." : "关闭中..."));
+        tvStatus.setText(getString(target ? R.string.status_adb_turning_on : R.string.status_adb_turning_off));
         tvStatus.setTextColor(Color.parseColor("#888888"));
         statusIndicator.setBackgroundColor(Color.parseColor("#888888"));
 
@@ -319,7 +319,7 @@ public class MainActivity extends Activity {
                 if (!ok) {
                     // 底层没切过去就拨回拨动前的状态，别让开关停在假状态上
                     setSwitchChecked(swAdb, !target);
-                    String msg = "ADB" + (target ? "开启失败" : "关闭失败")
+                    String msg = "ADB " + getString(target ? R.string.adb_switch_fail : R.string.adb_switch_off_fail)
                             + (err != null ? "(" + err.trim() + ")" : "");
                     usbAdbFailMsg = msg;
                     usbAdbFailUntilMs = System.currentTimeMillis() + USB_FAIL_HINT_MS;
@@ -328,9 +328,9 @@ public class MainActivity extends Activity {
                     statusIndicator.setBackgroundColor(Color.parseColor("#E74C3C"));
                     toast(msg, true);
                 } else if (err != null) {
-                    toast("ADB 已切换，但底层有告警: " + err);
+                    toast(getString(R.string.adb_switched_warn, err));
                 } else {
-                    toast("ADB" + (target ? "已开启" : "已关闭"));
+                    toast("ADB " + getString(target ? R.string.adb_switched_on : R.string.adb_switched_off));
                 }
             });
         }).start();
@@ -382,11 +382,11 @@ public class MainActivity extends Activity {
             return;
         }
         if (usbActive) {
-            tvStatus.setText("ADB: 已开启");
+            tvStatus.setText(getString(R.string.status_adb_on));
             tvStatus.setTextColor(Color.parseColor("#27AE60"));
             statusIndicator.setBackgroundColor(Color.parseColor("#27AE60"));
         } else {
-            tvStatus.setText("ADB: 已关闭");
+            tvStatus.setText(getString(R.string.status_adb_off));
             tvStatus.setTextColor(Color.parseColor("#E74C3C"));
             statusIndicator.setBackgroundColor(Color.parseColor("#E74C3C"));
         }
@@ -409,11 +409,13 @@ public class MainActivity extends Activity {
             final boolean usbActive = AdbCtl.isUsbAdbActive();
             final boolean consistent = (usbActive == settingOn);
             final String state = AdbCtl.sysUsbState();
-            final String text = "底层: config=" + (config.isEmpty() ? "-" : config)
-                    + " | state=" + (state.isEmpty() ? "-" : state)
-                    + " | adbd=" + (running ? "在跑" : "已停")
-                    + " | 调试口=" + (port == null ? "未探测到" : port.toString())
-                    + (keepAdbd ? " | adbd 保留给无线ADB" : "");
+            final String text = getString(R.string.usb_detail_template,
+                    config.isEmpty() ? "-" : config,
+                    state.isEmpty() ? "-" : state,
+                    getString(running ? R.string.usb_detail_running : R.string.usb_detail_stopped),
+                    port == null ? getString(R.string.usb_detail_port_unknown)
+                    : (port.mode.isEmpty() ? port.base + "(" + getString(R.string.unknown) + ")" : port.toString()),
+                    keepAdbd ? getString(R.string.usb_detail_keep_adbd) : "");
             Log.i(TAG, "USB 底层状态: " + text + " | 设置项=" + (settingOn ? "开" : "关")
                     + " | 有线可用=" + usbActive + " | 一致=" + consistent);
             runOnUiThread(() -> {
@@ -428,19 +430,19 @@ public class MainActivity extends Activity {
     /** 撤销 USB 调试授权前先确认：清空密钥后所有已授权的电脑都要重新确认。 */
     private void confirmRevokeUsbAuth() {
         new android.app.AlertDialog.Builder(this)
-                .setTitle("撤销 USB 调试授权")
-                .setMessage("将清除所有已授权电脑的调试密钥，下次连接需重新确认。是否继续？")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("撤销", (dialog, which) -> revokeUsbAuth())
+                .setTitle(getString(R.string.revoke_title))
+                .setMessage(getString(R.string.revoke_message))
+                .setNegativeButton(getString(R.string.cancel), null)
+                .setPositiveButton(getString(R.string.revoke_confirm), (dialog, which) -> revokeUsbAuth())
                 .show();
     }
 
     private void revokeUsbAuth() {
         Log.i(TAG, "========== 撤销 USB 调试授权 ==========");
         btnRevokeUsbAuth.setEnabled(false);
-        btnRevokeUsbAuth.setText("撤销中...");
+        btnRevokeUsbAuth.setText(getString(R.string.revoking));
         new Thread(() -> {
-            final String err = AdbCtl.revokeUsbDebuggingKeys();
+            final String err = AdbCtl.revokeUsbDebuggingKeys(MainActivity.this);
             runOnUiThread(() -> showRevokeResult(err));
         }).start();
     }
@@ -448,8 +450,8 @@ public class MainActivity extends Activity {
     /** Toast 已全局关闭，执行结果直接回写到按钮上，几秒后恢复原标题。 */
     private void showRevokeResult(String err) {
         btnRevokeUsbAuth.setEnabled(true);
-        btnRevokeUsbAuth.setText(err == null ? "已撤销 USB 调试授权" : err);
-        usbPollHandler.postDelayed(() -> btnRevokeUsbAuth.setText("撤销 USB 调试授权"), 2500);
+        btnRevokeUsbAuth.setText(err == null ? getString(R.string.revoke_done) : err);
+        usbPollHandler.postDelayed(() -> btnRevokeUsbAuth.setText(getString(R.string.revoke_usb_auth)), 2500);
     }
 
     /**
@@ -511,7 +513,7 @@ public class MainActivity extends Activity {
         if (ethIp != null) return ethIp;
         if (usbIp != null) return usbIp;
         if (otherIp != null) return otherIp;
-        return "未知";
+        return getString(R.string.unknown);
     }
 
     private void updateWirelessStatus() {
@@ -532,14 +534,14 @@ public class MainActivity extends Activity {
 
             if (isPortOn(port)) {
                 String ip = getLocalIpAddress();
-                tvWirelessStatus.setText("状态: 已开启");
+                tvWirelessStatus.setText(getString(R.string.status_on));
                 tvWirelessStatus.setTextColor(Color.parseColor("#27AE60"));
-                tvIpPort.setText("IP: " + ip + ":" + port);
+                tvIpPort.setText(getString(R.string.ip_value, ip, port));
                 tvIpPort.setTextColor(Color.parseColor("#4CAF50"));
             } else {
-                tvWirelessStatus.setText("状态: 未开启");
+                tvWirelessStatus.setText(getString(R.string.status_off));
                 tvWirelessStatus.setTextColor(Color.parseColor("#888888"));
-                tvIpPort.setText("IP: -");
+                tvIpPort.setText(getString(R.string.ip_empty));
                 tvIpPort.setTextColor(Color.parseColor("#888888"));
             }
         } catch (Exception e) {
@@ -570,7 +572,7 @@ public class MainActivity extends Activity {
     private void applyWirelessAdb(boolean enabled, boolean previous) {
         Log.i(TAG, "========== " + (enabled ? "开启" : "关闭") + "无线ADB ==========");
         swWireless.setEnabled(false);
-        tvWirelessStatus.setText(enabled ? "状态: 开启中..." : "状态: 关闭中...");
+        tvWirelessStatus.setText(getString(enabled ? R.string.status_turning_on : R.string.status_turning_off));
         tvWirelessStatus.setTextColor(Color.parseColor("#888888"));
         new Thread(() -> {
             setWirelessAdb(enabled);
@@ -580,8 +582,8 @@ public class MainActivity extends Activity {
                 if (!ok) revertWirelessSwitch(previous);
                 swWireless.setEnabled(true);
                 renderPairedDevices();
-                toast(ok ? "无线ADB" + (enabled ? "已开启" : "已关闭")
-                        : "无线ADB" + (enabled ? "开启失败" : "关闭失败"));
+                toast(getString(ok ? (enabled ? R.string.wireless_switched_on : R.string.wireless_switched_off)
+                        : (enabled ? R.string.wireless_switch_on_fail : R.string.wireless_switch_off_fail)));
             });
         }).start();
     }
@@ -600,11 +602,10 @@ public class MainActivity extends Activity {
         dialogPairPort = view.findViewById(R.id.tv_dialog_pair_port);
         dialogCountdown = view.findViewById(R.id.tv_dialog_countdown);
         dialogPairQr.setVisibility(withQr ? View.INVISIBLE : View.GONE);
-        dialogPairCode.setText("生成中...");
+        dialogPairCode.setText(getString(R.string.generating));
         dialogPairCode.setTextColor(Color.parseColor("#888888"));
-        dialogPairPort.setText("配对地址: 获取中...");
-        dialogCountdown.setText("配对信息将在 "
-                + (WirelessPairingHelper.PAIRING_LINGER_MS / 1000) + " 秒后失效");
+        dialogPairPort.setText(getString(R.string.pair_addr_waiting));
+        dialogCountdown.setText(getString(R.string.pair_expire_in, WirelessPairingHelper.PAIRING_LINGER_MS / 1000));
 
         final android.app.Dialog dialog = new android.app.Dialog(this);
         dialog.setContentView(view);
@@ -628,10 +629,10 @@ public class MainActivity extends Activity {
                     dialogPairCode.setTextColor(Color.parseColor("#4CAF50"));
                     if (pairingWithQr) showPairQr(currentPairCode);
                     if (port > 0) {
-                        dialogPairPort.setText("配对地址: " + ip + ":" + port);
+                        dialogPairPort.setText(getString(R.string.pair_addr, ip, port));
                         startDialogCountdown();
                     } else {
-                        dialogPairPort.setText("配对地址: 获取中...   IP: " + ip);
+                        dialogPairPort.setText(getString(R.string.pair_addr_waiting_ip, ip));
                     }
                 });
             }
@@ -688,7 +689,7 @@ public class MainActivity extends Activity {
             public void onError(String msg) {
                 runOnUiThread(() -> {
                     if (pairingDialog != dialog) return;
-                    dialogPairCode.setText("配对失败");
+                    dialogPairCode.setText(getString(R.string.pair_failed));
                     dialogPairCode.setTextColor(Color.parseColor("#E74C3C"));
                     dialogPairPort.setText(msg);
                     dialogPairQr.setVisibility(View.GONE);
@@ -729,10 +730,10 @@ public class MainActivity extends Activity {
                 if (pairingDialog == null || !pairingDialog.isShowing()) return;
                 long left = deadline - android.os.SystemClock.elapsedRealtime();
                 if (left <= 0) {
-                    dialogCountdown.setText("配对信息已失效");
+                    dialogCountdown.setText(getString(R.string.pair_expired));
                     return;
                 }
-                dialogCountdown.setText("配对信息剩余 " + ((left + 999) / 1000) + " 秒");
+                dialogCountdown.setText(getString(R.string.pair_remaining, ((left + 999) / 1000)));
                 dialogHandler.postDelayed(this, 1000);
             }
         };
@@ -748,7 +749,7 @@ public class MainActivity extends Activity {
         android.graphics.Bitmap bmp = QrUtil.pairingQr(svc, code, 512);
         if (bmp == null) {
             dialogPairQr.setVisibility(View.GONE);
-            toast("二维码生成失败，请使用配对码配对");
+            toast(getString(R.string.qr_gen_failed));
             return;
         }
         dialogPairQr.setImageBitmap(bmp);
@@ -809,11 +810,11 @@ public class MainActivity extends Activity {
                 if (keys.size() == 1) key = keys.get(0);
             }
             final String err = (key == null || key.isEmpty())
-                    ? "未找到系统配对记录，仅移除本地显示" : AdbCtl.unpairDevice(key);
+                    ? getString(R.string.unpaired_local_only) : AdbCtl.unpairDevice(MainActivity.this, key);
             runOnUiThread(() -> {
                 PairedDeviceStore.remove(MainActivity.this, d.name);
                 renderPairedDevices();
-                toast(err == null ? "已取消配对: " + d.name : err, true);
+                toast(err == null ? getString(R.string.unpaired_ok, d.name) : err, true);
             });
         }).start();
     }
@@ -842,7 +843,7 @@ public class MainActivity extends Activity {
             }
             for (String k : AdbCtl.pairedDeviceKeys()) {
                 if (known.contains(k)) continue;
-                String shown = "系统密钥 " + (k.length() > 12 ? k.substring(0, 12) + "…" : k);
+                String shown = getString(R.string.system_key, (k.length() > 12 ? k.substring(0, 12) + "…" : k));
                 rows.add(new PairedDeviceStore.Device(shown, "", 0L, k));
             }
 
@@ -871,12 +872,12 @@ public class MainActivity extends Activity {
 
             android.widget.TextView state = new android.widget.TextView(this);
             boolean isOnline = online.contains(d.ip);
-            state.setText(isOnline ? "已连接" : "未连接");
+            state.setText(getString(isOnline ? R.string.connected : R.string.disconnected));
             state.setTextSize(14);
             state.setTextColor(Color.parseColor(isOnline ? "#4CAF50" : "#888888"));
 
             android.widget.TextView forget = new android.widget.TextView(this);
-            forget.setText("忘记");
+            forget.setText(getString(R.string.forget));
             forget.setTextSize(14);
             forget.setTextColor(Color.parseColor("#1976D2"));
             forget.setPadding((int) (14 * density), 0, 0, 0);
