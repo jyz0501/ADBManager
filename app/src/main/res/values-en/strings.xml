@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ADB Manager</string>
+
+    <!-- Foreground keep-alive service -->
+    <string name="adb_channel_name">ADB Keep-Alive</string>
+    <string name="adb_channel_desc">Keeps wireless ADB running in the background and restarts it when the system shuts it down</string>
+    <string name="adb_noti_title">ADB Manager is running</string>
+
+    <!-- Top bar -->
+    <string name="status_checking">ADB: Checking...</string>
+    <string name="subtitle">System-level ADB management</string>
+    <string name="status_adb_on">ADB: On</string>
+    <string name="status_adb_off">ADB: Off</string>
+    <string name="status_adb_turning_on">ADB: Turning on...</string>
+    <string name="status_adb_turning_off">ADB: Turning off...</string>
+
+    <!-- Switch labels -->
+    <string name="switch_on">On</string>
+    <string name="switch_off">Off</string>
+
+    <!-- Left column: USB debugging -->
+    <string name="usb_debugging">USB Debugging</string>
+    <string name="revoke_usb_auth">Revoke USB Debugging Authorizations</string>
+    <string name="usb_detail_checking">Native: Checking...</string>
+    <string name="usb_detail_template">Native: config=%1$s | state=%2$s | adbd=%3$s | port=%4$s%5$s</string>
+    <string name="usb_detail_running">running</string>
+    <string name="usb_detail_stopped">stopped</string>
+    <string name="usb_detail_port_unknown">not detected</string>
+    <string name="usb_detail_keep_adbd"> | adbd kept for wireless ADB</string>
+    <string name="revoke_title">Revoke USB Debugging Authorizations</string>
+    <string name="revoke_message">This clears the debugging keys of all authorized computers. They will need to be authorized again when connecting next time. Continue?</string>
+    <string name="revoke_confirm">Revoke</string>
+    <string name="revoking">Revoking...</string>
+    <string name="revoke_done">USB debugging authorizations revoked</string>
+    <string name="adb_switch_fail">Failed to turn on</string>
+    <string name="adb_switch_off_fail">Failed to turn off</string>
+    <string name="adb_switched_warn">ADB switched, but with a warning: %1$s</string>
+    <string name="adb_switched_on">turned on</string>
+    <string name="adb_switched_off">turned off</string>
+    <string name="toast_usb_adb_on">USB ADB turned on</string>
+    <string name="toast_usb_adb_off">USB ADB turned off</string>
+    <string name="toast_wireless_adb_on">Wireless ADB turned on</string>
+    <string name="toast_wireless_adb_off">Wireless ADB turned off</string>
+
+    <!-- Middle column: wireless ADB -->
+    <string name="wireless_adb">Wireless ADB</string>
+    <string name="wireless_adb_dynamic">Wireless ADB (Dynamic Port)</string>
+    <string name="status_on">Status: On</string>
+    <string name="status_off">Status: Off</string>
+    <string name="status_turning_on">Status: Turning on...</string>
+    <string name="status_turning_off">Status: Turning off...</string>
+    <string name="ip_waiting">IP: Waiting...</string>
+    <string name="ip_value">IP: %1$s:%2$s</string>
+    <string name="ip_empty">IP: -</string>
+    <string name="unknown">Unknown</string>
+    <string name="wifi_clients_checking">Wireless clients: Checking...</string>
+    <string name="wifi_clients_none">Wireless clients: None</string>
+    <string name="wifi_clients_one">Wireless clients: 1 (%1$s)</string>
+    <string name="wifi_clients_many">Wireless clients: %2$d (%1$s)</string>
+    <string name="wireless_switched_on">Wireless ADB turned on</string>
+    <string name="wireless_switched_off">Wireless ADB turned off</string>
+    <string name="wireless_switch_on_fail">Failed to turn on wireless ADB</string>
+    <string name="wireless_switch_off_fail">Failed to turn off wireless ADB</string>
+
+    <!-- Middle column: pair device -->
+    <string name="pair_device">Pair Device</string>
+    <string name="pair_hint">Scan the QR code with your phone, or enter the pairing code</string>
+    <string name="pair_by_qr">Pair Device via QR Code</string>
+    <string name="pair_by_code">Pair Device via Code</string>
+    <string name="dialog_pair_hint">Use the details below on your computer to pair. The window closes automatically once pairing completes.</string>
+    <string name="qr_desc">Pairing QR code</string>
+    <string name="generating">Generating...</string>
+    <string name="pair_addr_waiting">Pairing address: Retrieving...</string>
+    <string name="pair_addr_waiting_ip">Pairing address: Retrieving...   IP: %1$s</string>
+    <string name="pair_addr">Pairing address: %1$s:%2$d</string>
+    <string name="pair_expire_default">Pairing details expire in 180 seconds</string>
+    <string name="pair_expire_in">Pairing details expire in %1$d seconds</string>
+    <string name="pair_remaining">Pairing details: %1$d seconds left</string>
+    <string name="pair_expired">Pairing details have expired</string>
+    <string name="pair_failed">Pairing failed</string>
+    <string name="pair_canceled">Pairing canceled</string>
+    <string name="qr_gen_failed">Failed to generate the QR code. Please pair using the code.</string>
+    <string name="cancel">Cancel</string>
+
+    <!-- Right column: paired devices -->
+    <string name="paired_devices">Paired Devices</string>
+    <string name="paired_empty">No paired devices yet</string>
+    <string name="connected">Connected</string>
+    <string name="disconnected">Not connected</string>
+    <string name="forget">Forget</string>
+    <string name="unpaired_local_only">No system pairing record found; removed from the local list only</string>
+    <string name="unpaired_ok">Pairing removed: %1$s</string>
+    <string name="system_key">System key %1$s</string>
+    <string name="author">Douyin@大伦哥cdm</string>
+    <string name="exit">Exit</string>
+
+    <!-- Notification -->
+    <string name="noti_wireless_monitor">Monitoring wireless ADB status</string>
+    <string name="noti_wireless_on">Wireless ADB on: %1$s</string>
+    <string name="noti_wireless_restore">Wireless ADB pending restore (restarts automatically after disconnect)</string>
+    <string name="noti_wireless_off">Wireless ADB off</string>
+
+    <!-- System service errors (system terms kept as-is) -->
+    <string name="err_no_adb_service">Unable to access the adb system service</string>
+    <string name="err_no_adbmanager">Unable to access IAdbManager</string>
+    <string name="err_no_interface">Interface not supported by this system (requires Android 11+)</string>
+    <string name="err_call_failed">Call failed: %1$s</string>
+    <string name="err_no_key">Missing pairing credential key</string>
+    <string name="err_unpair_no_support">unpairDevice not supported by this system (requires Android 11+)</string>
+    <string name="err_unpair_failed">Failed to remove pairing: %1$s</string>
+    <string name="err_no_code_timeout">The system did not return a pairing code in time (requires Android 11+ with developer options enabled)</string>
+    <string name="err_no_service_signature">Unable to access the adb system service (requires a system signature)</string>
+    <string name="err_call_pair_failed">Failed to call the system pairing service: %1$s</string>
+
+    <!-- USB native warnings (system terms kept as-is) -->
+    <string name="warn_role_not_effective">Controller role not applied (%1$s) </string>
+    <string name="warn_role_host">Controller still in host mode; cannot enable debugging </string>
+    <string name="warn_composition">composition not applied (config=%1$s state=%2$s) </string>
+    <string name="warn_wireless_adbd_dead">adbd required by wireless ADB is not running; wireless connection interrupted </string>
+    <string name="warn_usb_not">USB debugging not actually %1$s (config=%2$s state=%3$s adbd=%4$s) </string>
+    <string name="warn_adbd_down">Failed to start adbd; wireless ADB interrupted</string>
+</resources>
