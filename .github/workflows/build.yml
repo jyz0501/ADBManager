@@ -14,6 +14,11 @@ on:
 permissions:
   contents: write
 
+# 同一 ref 上的重复运行互相取消，避免连续 push 触发多个 run 同时发布同一版本。
+concurrency:
+  group: build-release-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -82,12 +87,15 @@ jobs:
           files: bin/apk/ADBManager_v*.apk
           generate_release_notes: true
 
-      # 打 tag（v*）或手动触发时发布到指定 tag。
-      - name: Create Release
-        if: startsWith(github.ref, 'refs/tags/') || github.event.inputs.release_tag != ''
+      # 手动指定 tag 补发。注意：打 tag（v*）触发的 run 不再创建 Release——
+      # 发布统一由「push main」那条路径负责（它会从 manifest 读版本并删旧重建，幂等）。
+      # 若 tag 与 main 同时 push，两条路径会争抢同一个 Release 导致其中一条失败，
+      # 因此 tag 触发的 run 只做构建校验，不发布。
+      - name: Create Release (manual dispatch)
+        if: github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.event.inputs.release_tag || github.ref_name }}
-          name: ADBManager ${{ github.event.inputs.release_tag || github.ref_name }}
+          tag_name: ${{ github.event.inputs.release_tag }}
+          name: ADBManager ${{ github.event.inputs.release_tag }}
           files: bin/apk/ADBManager_v*.apk
           generate_release_notes: true
