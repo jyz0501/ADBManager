@@ -41,6 +41,7 @@ public class MainActivity extends Activity {
     private TextView tvWirelessStatus;
     private TextView tvIpPort;
     private Switch swWireless;
+    private Switch swAutoRestore;
     private TextView tvWifiClients;
 
     private Button btnGenPair;
@@ -119,6 +120,7 @@ public class MainActivity extends Activity {
         tvWirelessStatus = findViewById(R.id.tv_wireless_status);
         tvIpPort = findViewById(R.id.tv_ip_port);
         swWireless = findViewById(R.id.sw_wireless);
+        swAutoRestore = findViewById(R.id.sw_auto_restore);
         tvWifiClients = findViewById(R.id.tv_wifi_clients);
 
         btnGenPair = findViewById(R.id.btn_gen_pair);
@@ -147,6 +149,18 @@ public class MainActivity extends Activity {
             // 也就不需要「会断开有线连接」的二次确认。只有极少数 ROM 热切换不生效才会重启兜底。
             // 下发失败（端口没切过来）时回退到拨动前的状态，避免开关停在假状态上。
             applyWirelessAdb(isChecked, !isChecked);
+        });
+
+        // 自动恢复总开关：关闭后后台不再自动拉起/修复无线 ADB，开机也不会反复弹授权窗。
+        suppressSwitch = true;
+        swAutoRestore.setChecked(AdbCtl.isAutoRestoreEnabled(this));
+        suppressSwitch = false;
+        swAutoRestore.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (suppressSwitch) return;
+            // 关闭时一并清掉“希望开启”的意愿：避免后台仍记着要恢复，条件满足时又被拉起。
+            AdbCtl.setAutoRestoreEnabled(this, isChecked);
+            if (!isChecked) AdbCtl.setWirelessDesired(this, false);
+            toast(isChecked ? getString(R.string.auto_restore_on) : getString(R.string.auto_restore_off));
         });
 
         btnRevokeUsbAuth.setOnClickListener(v -> confirmRevokeUsbAuth());

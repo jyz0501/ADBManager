@@ -46,6 +46,9 @@
     <!-- 中栏：无线 ADB -->
     <string name="wireless_adb">无线 ADB</string>
     <string name="wireless_adb_dynamic">无线 ADB（动态端口）</string>
+    <string name="auto_restore_label">开机自动恢复</string>
+    <string name="auto_restore_on">已开启开机自动恢复</string>
+    <string name="auto_restore_off">已关闭开机自动恢复，重启后不再自动开启无线 ADB</string>
     <string name="status_on">状态: 已开启</string>
     <string name="status_off">状态: 未开启</string>
     <string name="status_turning_on">状态: 开启中...</string>

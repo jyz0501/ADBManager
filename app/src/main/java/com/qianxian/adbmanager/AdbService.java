@@ -113,17 +113,45 @@ public class AdbService extends Service {
     }
 
     /**
+     * 先补写当前 Wi-Fi 的无线调试信任，再开启无线 ADB。
+     *
+     * 系统侧 allowWirelessDebugging 只在 adb_wifi_enabled=0（配对服务未开）时生效，
+     * 且它内部会把 adb_wifi_enabled 置 1。这台车机每次开机都会清掉已记住的网络信任，
+     * 若不补写就直接开启，系统会弹授权窗而端口始终不分配，看门狗便会无限重试弹窗。
+     * 补写失败就放弃本次开启（保持关闭），等下次网络恢复再试，绝不退回死循环。
+     *
+     * @return true 表示无需开启或已成功开启；false 表示补写失败、已放弃
+     */
+    private boolean restoreWirelessWithTrust() {
+        if (AdbCtl.isWirelessOn(this)) return true;
+        if (!AdbCtl.trustCurrentWifiNetwork(this)) {
+            Log.w(TAG, "补写网络信任失败，放弃本次自动开启无线 ADB");
+            return false;
+        }
+        AdbCtl.setWirelessAdb(this, true);
+        return true;
+    }
+
+    /**
      * 冷启动时的无线 ADB 策略：
-     * - 用户上次明确开启过 → 恢复（这是「自动重连」的另一半：进程/设备重启后自动复常态）；
+     * - 用户上次明确开启过 → 补写网络信任后恢复（进程/设备重启后自动复常态）；
      * - 其余情况一律保持关闭（沿用既有的「不记忆状态」安全策略）。
      */
     private void applyWirelessPolicy() {
         executor.submit(() -> {
+            boolean autoRestore = AdbCtl.isAutoRestoreEnabled(this);
             boolean desired = AdbCtl.isWirelessDesired(this);
             boolean enabled = AdbCtl.isWirelessOn(this);
+            if (!autoRestore) {
+                // 自动恢复总开关关闭：开机一律不自动拉起无线 ADB，避免反复弹授权窗
+                Log.i(TAG, "自动恢复已关闭，跳过开机无线 ADB 恢复");
+                return;
+            }
             if (desired && !enabled) {
-                Log.i(TAG, "检测到上次希望开启无线 ADB，正在恢复");
-                AdbCtl.setWirelessAdb(this, true);
+                // 开机早期 Wi-Fi 可能还没连上、拿不到 BSSID，补写会失败；
+                // 此时放弃开启，交给网络恢复回调（onAvailable）重试。
+                Log.i(TAG, "检测到上次希望开启无线 ADB，先补写网络信任再恢复");
+                restoreWirelessWithTrust();
             } else if (!desired && enabled) {
                 Log.i(TAG, "默认策略：确保 ADB 处于关闭状态");
                 AdbCtl.setWirelessAdb(this, false);
@@ -183,8 +211,15 @@ public class AdbService extends Service {
                     Log.w(TAG, "USB ADB 为开启状态但 adbd 已退出，正在拉起");
                     AdbCtl.startAdbd();
                 }
-                if (AdbCtl.isWirelessDesired(this)) {
-                    AdbCtl.repairIfNeeded(this);
+                // 自动恢复总开关关闭时，绝不主动修复无线 ADB——否则网络未授权会无限重试弹窗
+                if (AdbCtl.isAutoRestoreEnabled(this) && AdbCtl.isWirelessDesired(this)) {
+                    if (AdbCtl.isWirelessOn(this)) {
+                        // 已在监听但状态抖动，走原有修复（无需再补信任，避免 API 被跳过）
+                        AdbCtl.repairIfNeeded(this);
+                    } else {
+                        // 未开启：先补信任再开，补写失败就放弃本次
+                        restoreWirelessWithTrust();
+                    }
                 }
             } catch (Exception e) {
                 Log.w(TAG, "自动修复异常", e);
@@ -195,9 +230,10 @@ public class AdbService extends Service {
     private void updateNotification(String port) {
         String text;
         boolean desired = AdbCtl.isWirelessDesired(this);
+        boolean autoRestore = AdbCtl.isAutoRestoreEnabled(this);
         if (AdbCtl.isPortEnabled(port) && desired) {
             text = getString(R.string.noti_wireless_on, port);
-        } else if (desired) {
+        } else if (desired && autoRestore) {
             text = getString(R.string.noti_wireless_restore);
         } else {
             text = getString(R.string.noti_wireless_off);
@@ -268,8 +304,17 @@ public class AdbService extends Service {
             networkCallback = new ConnectivityManager.NetworkCallback() {
                 @Override
                 public void onAvailable(Network network) {
-                    Log.i(TAG, "网络已恢复，立即检查无线 ADB");
-                    maybeRepair(Settings.Global.getInt(getContentResolver(), Settings.Global.ADB_ENABLED, 0));
+                    if (!AdbCtl.isAutoRestoreEnabled(AdbService.this)) {
+                        Log.i(TAG, "自动恢复已关闭，网络恢复时不修复无线 ADB");
+                        return;
+                    }
+                    // 用户希望开无线但当前没开：网络刚连上就补信任再开，不受轮询节流限制。
+                    // 这是开机早期拿不到 BSSID 后的重试落点，也是覆盖"开机自动恢复"失败的关键。
+                    if (AdbCtl.isWirelessDesired(AdbService.this)
+                            && !AdbCtl.isWirelessOn(AdbService.this)) {
+                        Log.i(TAG, "网络已恢复，补写网络信任并尝试开启无线 ADB");
+                        executor.submit(() -> restoreWirelessWithTrust());
+                    }
                 }
             };
             connectivityManager.registerNetworkCallback(request, networkCallback);

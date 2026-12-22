@@ -46,6 +46,9 @@
     <!-- Middle column: wireless ADB -->
     <string name="wireless_adb">Wireless ADB</string>
     <string name="wireless_adb_dynamic">Wireless ADB (Dynamic Port)</string>
+    <string name="auto_restore_label">Auto-restore on boot</string>
+    <string name="auto_restore_on">Auto-restore on boot enabled</string>
+    <string name="auto_restore_off">Auto-restore disabled; wireless ADB will not start automatically after reboot</string>
     <string name="status_on">Status: On</string>
     <string name="status_off">Status: Off</string>
     <string name="status_turning_on">Status: Turning on...</string>

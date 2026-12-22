@@ -5,6 +5,7 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.net.wifi.WifiManager;
 import android.os.IBinder;
 import android.util.Log;
 
@@ -42,6 +43,8 @@ public final class AdbCtl {
     private static final String TAG = "AdbManager.Ctl";
     private static final String PREF = "adbmanager_state";
     private static final String KEY_WIRELESS_DESIRED = "wireless_desired";
+    /** 自动恢复总开关：关闭后后台不再自动拉起/修复无线 ADB（默认开启，保持原有行为）。 */
+    private static final String KEY_AUTO_RESTORE = "auto_restore";
 
     /** 两次自动修复之间的最小间隔：adbd 重启有抖动，频繁重启会把连接反复打断。 */
     private static final long MIN_REPAIR_INTERVAL_MS = 15_000L;
@@ -65,6 +68,16 @@ public final class AdbCtl {
         prefs(ctx).edit().putBoolean(KEY_WIRELESS_DESIRED, desired).apply();
         // 立刻允许下一次修复生效（用户主动点了开关，不用等间隔）
         lastRepairMs = 0L;
+    }
+
+    /** 是否允许后台自动恢复/修复无线 ADB。默认 true——升级后行为不变，由用户按需关闭。 */
+    public static boolean isAutoRestoreEnabled(Context ctx) {
+        return prefs(ctx).getBoolean(KEY_AUTO_RESTORE, true);
+    }
+
+    public static void setAutoRestoreEnabled(Context ctx, boolean enabled) {
+        prefs(ctx).edit().putBoolean(KEY_AUTO_RESTORE, enabled).apply();
+        if (enabled) lastRepairMs = 0L;
     }
 
     // ---------- 属性读写 ----------
@@ -453,6 +466,63 @@ public final class AdbCtl {
         } catch (Exception e) {
             Log.w(TAG, "获取 adb 系统服务失败: " + e.getMessage());
             return null;
+        }
+    }
+
+    /**
+     * 当前 Wi-Fi 的 BSSID；未连接或读取失败返回 null。
+     * 系统用 BSSID（不是 SSID）记录"始终允许此网络"的信任。
+     */
+    public static String currentBssid(Context ctx) {
+        try {
+            WifiManager wm = (WifiManager) ctx.getApplicationContext()
+                    .getSystemService(Context.WIFI_SERVICE);
+            if (wm == null) return null;
+            android.net.wifi.WifiInfo info = wm.getConnectionInfo();
+            if (info == null) return null;
+            String bssid = info.getBSSID();
+            if (bssid == null || bssid.isEmpty()
+                    || "02:00:00:00:00:00".equals(bssid)) return null;
+            return bssid;
+        } catch (Exception e) {
+            Log.w(TAG, "读取 BSSID 失败", e);
+            return null;
+        }
+    }
+
+    /**
+     * 补写当前 Wi-Fi 的无线调试网络信任（等价系统弹窗里勾选"始终允许此网络"）。
+     * 通过 IAdbManager.allowWirelessDebugging(true, bssid) 让系统自己持久化到 keystore，
+     * 应用不直接碰 /data/misc/adb（那是 adb_keys_file SELinux 上下文，system_app 无权写）。
+     *
+     * 注意：该方法内部会在 mAdbWifiEnabled 已为 true 时直接跳过，
+     * 所以必须在开启无线调试之前调用。
+     *
+     * @return true 表示系统侧已受理（信任已写入）；false 表示失败，调用方应放弃本次自动开启。
+     */
+    public static boolean trustCurrentWifiNetwork(Context ctx) {
+        String bssid = currentBssid(ctx);
+        if (bssid == null) {
+            Log.w(TAG, "补写网络信任失败：当前无可用 BSSID（Wi-Fi 未连接？）");
+            return false;
+        }
+        Object svc = adbService();
+        if (svc == null) {
+            Log.w(TAG, "补写网络信任失败：无法获取 adb 系统服务");
+            return false;
+        }
+        try {
+            Method m = svc.getClass().getMethod(
+                    "allowWirelessDebugging", boolean.class, String.class);
+            m.invoke(svc, true, bssid);
+            Log.i(TAG, "已补写无线调试网络信任: bssid=" + bssid);
+            return true;
+        } catch (NoSuchMethodException e) {
+            Log.w(TAG, "系统不支持 allowWirelessDebugging 接口", e);
+            return false;
+        } catch (Exception e) {
+            Log.w(TAG, "补写网络信任失败", e);
+            return false;
         }
     }
 
