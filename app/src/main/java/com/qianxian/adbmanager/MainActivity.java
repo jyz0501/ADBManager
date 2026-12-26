@@ -17,8 +17,6 @@ import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
 import java.net.NetworkInterface;
 import java.util.Enumeration;
 
@@ -234,18 +232,6 @@ public class MainActivity extends Activity {
         suppressSwitch = true;
         sw.setChecked(checked);
         suppressSwitch = false;
-    }
-
-    private String execReadLine(String... cmd) {
-        try {
-            java.lang.Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
-            BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream()));
-            String line = br.readLine();
-            p.waitFor();
-            return line != null ? line.trim() : "";
-        } catch (Exception e) {
-            return "";
-        }
     }
 
     /**
@@ -754,12 +740,17 @@ public class MainActivity extends Activity {
         dialogCountdownRunnable.run();
     }
 
-    /** 展示配对二维码；生成失败时隐藏并提示。 */
+    /** 展示配对二维码；真实服务名尚未发现时先不生成，避免写入猜测的服务名。 */
     private void showPairQr(String code) {
         if (dialogPairQr == null) return;
-        // 服务名优先用 mDNS 上 adbd 真实注册的那个，拿不到才退回 adb-<serial>
+        // 二维码的 S 字段必须是 adbd 在 mDNS 上真实注册的名字（可能带随机后缀），
+        // 猜出来的 adb-<serial> 对不上就扫不到；等 onServiceName 拿到真名后再画。
         String svc = pairingHelper != null ? pairingHelper.pairingServiceName() : null;
-        if (svc == null || svc.isEmpty()) svc = fallbackPairingServiceName();
+        if (svc == null || svc.isEmpty()) {
+            dialogPairQr.setVisibility(View.INVISIBLE);
+            Log.i(TAG, "等待 mDNS 真实服务名，暂不生成二维码");
+            return;
+        }
         android.graphics.Bitmap bmp = QrUtil.pairingQr(svc, code, 512);
         if (bmp == null) {
             dialogPairQr.setVisibility(View.GONE);
@@ -776,17 +767,6 @@ public class MainActivity extends Activity {
             pairingDialog.dismiss();
         }
         Log.i(TAG, "adbd 已重启，配对窗口已关闭");
-    }
-
-    /**
-     * 配对二维码里的服务名兜底值：`adb-<serial>`。
-     * adbd 实际注册的 mDNS 名可能还带随机后缀，能用发现到的真名就别用它。
-     */
-    private String fallbackPairingServiceName() {
-        String serial = execReadLine("getprop", "ro.serialno");
-        if (serial == null) serial = "";
-        serial = serial.trim();
-        return serial.isEmpty() ? "adb" : "adb-" + serial;
     }
 
     /**

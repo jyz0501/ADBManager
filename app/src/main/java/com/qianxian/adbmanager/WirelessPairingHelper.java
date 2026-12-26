@@ -23,7 +23,9 @@ import java.lang.reflect.Method;
  *    ACTION_WIRELESS_PAIRING_RESULT + status=3 + pairing_code 广播；
  * 2) adbd 的配对服务启动后，再通过 ACTION_WIRELESS_PAIRING_RESULT + status=4 + adb_port
  *    广播真正的“配对端口”（与 TLS 连接端口不同）；
- * 3) ACTION_WIRELESS_STATUS + status=4/5 广播的是 TLS 连接端口的状态变化，与配对无关。
+ * 3) ACTION_WIRELESS_STATUS + status=4/5 广播的是 TLS 连接端口的状态变化，与配对码无关；
+ *    且 4/5 的语义随 ROM 变化（目标车机 4=已连接、5=已断开，AOSP 常见 4=ADB_PORT、
+ *    5=CONNECTED），不能直接当作“配对成功”，必须以实际客户端连接为准。
  *
  * 之前只监听 ACTION_WIRELESS_STATUS，收到的 status=4 不属于配对码，导致一直超时“生成失败”。
  */
@@ -34,7 +36,10 @@ public class WirelessPairingHelper {
     /** 配对结果广播：status=3 携带 pairing_code，status=4 携带配对端口 adb_port */
     public static final String ACTION_WIRELESS_PAIRING_RESULT =
             "com.android.server.adb.WIRELESS_DEBUG_PAIRING_RESULT";
-    /** 无线调试连接状态广播：status=4 已连接 / status=5 已断开，adb_port 为连接端口 */
+    /**
+     * 无线调试连接状态广播。status 的 4/5 含义随 ROM 不同（目标车机 4=已连接、5=已断开），
+     * 只能作为“可能已连接”的线索，最终以 adbd 上是否存在 ESTABLISHED 客户端为准。
+     */
     public static final String ACTION_WIRELESS_STATUS =
             "com.android.server.adb.WIRELESS_DEBUG_STATUS";
 
@@ -48,15 +53,18 @@ public class WirelessPairingHelper {
     public static final int STATUS_SUCCESS = 1;
     /** AdbManager.WIRELESS_STATUS_CANCELED：配对被取消 */
     public static final int STATUS_CANCELED = 2;
-    /** AdbManager.WIRELESS_STATUS_ADB_PORT：配对结果广播，带配对端口 adb_port */
+    /** AdbManager.WIRELESS_STATUS_ADB_PORT：配对结果广播带配对端口；部分 ROM 会把它发到状态广播上 */
     public static final int STATUS_ADB_PORT = 4;
-    /** AdbManager.WIRELESS_STATUS_CONNECTED：连接状态广播，客户端已连上 */
+    /** AOSP 语义的 CONNECTED；目标车机把 5 用作断开，因此同样不能单独采信 */
     public static final int STATUS_CONNECTED = 5;
 
     /** 配对服务在 mDNS 上注册的类型，用于兜底获取配对端口 */
     private static final String NSD_PAIRING_SERVICE_TYPE = "_adb-tls-pairing._tcp";
     private static final long PAIRING_TIMEOUT_MS = 15000;
     private static final long PORT_FALLBACK_DELAY_MS = 1200;
+    /** 服务解析失败后的重试次数与间隔：NSD 首次解析偶发失败，重试可避免兜底直接失效。 */
+    private static final int MAX_RESOLVE_RETRIES = 2;
+    private static final long RESOLVE_RETRY_DELAY_MS = 800;
     /** 先 disable 旧会话后，给系统留出收尾时间再请求新码，否则新请求会被旧会话吞掉。 */
     private static final long ENABLE_DELAY_MS = 400;
     /** 配对码已给出后的最长保留时间：给电脑留出执行 `adb pair` 的窗口，到期自动取消配对。 */
@@ -99,11 +107,21 @@ public class WirelessPairingHelper {
     private int pairingPort = -1;
     private boolean codeNotified;
     private boolean pairedNotified;
+    /** 本次会话是否已收到系统配对握手成功（PAIRING_RESULT + status=SUCCESS）。 */
+    private boolean pairingSucceeded;
+    /** 会话代号：异步确认客户端连接的结果只在同一会话内生效，避免旧结果串到新会话。 */
+    private int sessionId;
     /** mDNS 上真实的配对服务名（adbd 自己注册的），二维码必须用它。 */
     private String pairingServiceName;
 
     private NsdManager nsdManager;
     private NsdManager.DiscoveryListener discoveryListener;
+    /** 正在解析的服务名，避免对同一个服务重复调用 resolveService。 */
+    private final java.util.Set<String> resolvingServices = new java.util.HashSet<>();
+    private int resolveRetries;
+    /** 本次配对开始前已连着的客户端；只有新出现的连接才算本次配对结果。 */
+    private final java.util.Set<String> baselineClients = new java.util.HashSet<>();
+    private boolean baselineCaptured;
 
     public WirelessPairingHelper(Context ctx) {
         this.context = ctx.getApplicationContext();
@@ -123,7 +141,24 @@ public class WirelessPairingHelper {
         this.pairingPort = -1;
         this.codeNotified = false;
         this.pairedNotified = false;
+        this.pairingSucceeded = false;
         this.pairingServiceName = null;
+        this.sessionId++;
+        this.baselineClients.clear();
+        this.baselineCaptured = false;
+        // 清掉上一次会话可能残留的发现任务，避免旧回调改到本次会话的状态
+        stopPortDiscovery();
+        final int sid = this.sessionId;
+        new Thread(() -> {
+            final java.util.Set<String> base =
+                    new java.util.HashSet<>(AdbCtl.activeClients());
+            handler.post(() -> {
+                if (sid != sessionId) return;
+                baselineClients.clear();
+                baselineClients.addAll(base);
+                baselineCaptured = true;
+            });
+        }, "pairing-baseline-clients").start();
 
         // 清掉上一次配对残留的会话与回调：先关系统配对服务，再留出时间让 adbd 收尾。
         // 必须在 registerReceiver 之前做，避免旧广播在本次回调里串味。
@@ -218,6 +253,7 @@ public class WirelessPairingHelper {
         // 原生 Settings 就是收到 SUCCESS 后立刻关掉配对弹窗。
         if (isPairingResult) {
             if (status == STATUS_SUCCESS) {
+                pairingSucceeded = true;
                 Log.i(TAG, "配对握手成功");
                 if (callback != null) callback.onPairingSuccess();
                 return;
@@ -228,13 +264,17 @@ public class WirelessPairingHelper {
             }
         }
 
-        // 有客户端连上即视为本次配对成功，交给上层记录设备。
-        // AOSP 里 CONNECTED=5；少数 ROM 会在状态广播上发 4（ADB_PORT），这里一并接受，
-        // 只回调一次，避免重复记录同一台设备。
+        // 连接状态广播只能当作“可能已连接”的线索：目标车机把它里面的 5 用作断开，
+        // 部分 ROM 又把 4（ADB_PORT）发到这个 action 上。若直接回调 onPaired，界面会
+        // 关闭弹窗并 disablePairing，尚未完成的 adb pair 会被中断。
+        // 因此要求本次会话已出码或握手成功，再用 adbd 上真实的 ESTABLISHED 客户端确认。
         if (!isPairingResult && (status == STATUS_CONNECTED || status == STATUS_ADB_PORT)
                 && !pairedNotified && callback != null) {
-            pairedNotified = true;
-            callback.onPaired(intent.getStringExtra("client_ip"));
+            if (!pairingSucceeded && !codeNotified) {
+                Log.i(TAG, "本次配对尚未出码，忽略连接状态广播 status=" + status);
+            } else {
+                confirmClientBeforeNotifyPaired(intent.getStringExtra("client_ip"));
+            }
         }
 
         if (code != null && !code.isEmpty()) {
@@ -252,9 +292,54 @@ public class WirelessPairingHelper {
         } else if (!codeNotified) {
             // 配对码先到、端口后到：先把码回调出去，再延迟用 mDNS 兜底查询端口
             notifyCode(pairingCode, -1);
-            portFallbackRunnable = this::startPortDiscovery;
-            handler.postDelayed(portFallbackRunnable, PORT_FALLBACK_DELAY_MS);
         }
+        // 无论系统是否已给出端口，都要发现真实服务名：端口只用于手动配对，
+        // 二维码的 S 字段必须是 adbd 在 mDNS 上注册的名字（可能带随机后缀）。
+        scheduleServiceDiscovery();
+    }
+
+    /**
+     * 用 adbd 上实际存在的客户端确认连接状态广播。
+     *
+     * 状态广播的 4/5 语义不可靠，只有真的存在 ESTABLISHED 的无线客户端才算配对完成；
+     * 断开或仅表示端口变化的事件不会在这里产生 onPaired。读取连接表放到后台线程，
+     * 结果回到主线程并校验会话代号，避免旧会话的结果串到新会话。
+     */
+    private void confirmClientBeforeNotifyPaired(final String broadcastIp) {
+        final int sid = sessionId;
+        new Thread(() -> {
+            final java.util.List<String> clients = AdbCtl.activeClients();
+            handler.post(() -> {
+                if (sid != sessionId || pairedNotified || callback == null) return;
+                java.util.List<String> fresh = new java.util.ArrayList<>();
+                for (String client : clients) {
+                    if (!baselineCaptured || !baselineClients.contains(client)) {
+                        fresh.add(client);
+                    }
+                }
+                if (fresh.isEmpty()) {
+                    Log.i(TAG, "没有新出现的客户端连接，忽略（断开、端口事件或已连接的旧客户端）");
+                    return;
+                }
+                pairedNotified = true;
+                String ip = broadcastIp != null && fresh.contains(broadcastIp)
+                        ? broadcastIp : fresh.get(0);
+                Log.i(TAG, "确认新客户端已连接: " + ip);
+                callback.onPaired(ip);
+            });
+        }, "pairing-client-check").start();
+    }
+
+    /**
+     * 安排一次服务发现：既在系统未广播端口时补端口，也获取二维码所需的真实服务名。
+     * 与端口是否已知解耦，避免“拿到端口就停止发现”导致二维码只能写入猜测的名字。
+     */
+    private void scheduleServiceDiscovery() {
+        if (discoveryListener != null) return;
+        if (pairingServiceName != null && pairingPort > 0) return;
+        handler.removeCallbacks(portFallbackRunnable);
+        portFallbackRunnable = this::startPortDiscovery;
+        handler.postDelayed(portFallbackRunnable, PORT_FALLBACK_DELAY_MS);
     }
 
     /** 回调配对信息；port<=0 表示端口尚未拿到，拿到后会再次回调 */
@@ -263,9 +348,9 @@ public class WirelessPairingHelper {
         codeNotified = true;
         if (port > 0) {
             handler.removeCallbacks(timeoutRunnable);
-            handler.removeCallbacks(portFallbackRunnable);
-            stopPortDiscovery();
             scheduleLinger();
+            // 服务名和端口都已具备时及时收掉发现，避免多播继续跑
+            stopDiscoveryIfComplete();
         }
         Log.i(TAG, "回调配对信息: code=" + code + " port=" + port);
         callback.onPairingCode(code, port);
@@ -282,17 +367,20 @@ public class WirelessPairingHelper {
         handler.postDelayed(lingerRunnable, PAIRING_LINGER_MS);
     }
 
-    /** 兜底：系统未广播配对端口时，从 mDNS(_adb-tls-pairing._tcp) 发现本机配对端口 */
+    /** 发现配对服务：获取真实服务名，并在系统未广播端口时补端口 */
     private void startPortDiscovery() {
-        if (pairingPort > 0 || discoveryListener != null) return;
+        if (discoveryListener != null) return;
+        if (pairingServiceName != null && pairingPort > 0) return;
         try {
             nsdManager = (NsdManager) context.getSystemService(Context.NSD_SERVICE);
             if (nsdManager == null) return;
             final String serial = readSerial();
+            resolveRetries = 0;
             discoveryListener = new NsdManager.DiscoveryListener() {
                 @Override
                 public void onStartDiscoveryFailed(String type, int err) {
                     Log.w(TAG, "mDNS 启动失败: " + type + " err=" + err);
+                    discoveryListener = null;
                 }
 
                 @Override
@@ -329,20 +417,73 @@ public class WirelessPairingHelper {
                             handler.post(() -> callback.onServiceName(name));
                         }
                     }
-                    if (port <= 0) return;
-                    pairingPort = port;
+                    if (port <= 0 && pairingPort <= 0) {
+                        // onServiceFound 通常只给未解析信息（端口为 0），必须 resolve 后才能拿到端口
+                        resolvePairingService(info);
+                        return;
+                    }
+                    pairingPort = port > 0 ? port : pairingPort;
                     handler.post(() -> {
                         if (pairingCode != null) {
                             notifyCode(pairingCode, pairingPort);
                         }
+                        stopDiscoveryIfComplete();
                     });
                 }
             };
             nsdManager.discoverServices(NSD_PAIRING_SERVICE_TYPE,
                     NsdManager.PROTOCOL_DNS_SD, discoveryListener);
         } catch (Exception e) {
-            Log.w(TAG, "mDNS 兜底获取配对端口失败", e);
+            discoveryListener = null;
+            Log.w(TAG, "mDNS 发现配对服务失败", e);
         }
+    }
+
+    /** 解析服务以取得主机与端口；onServiceFound 的信息通常不含有效端口。 */
+    private void resolvePairingService(NsdServiceInfo info) {
+        if (nsdManager == null) return;
+        final String name = info.getServiceName();
+        if (name != null && !resolvingServices.add(name)) return;
+        try {
+            nsdManager.resolveService(info, new NsdManager.ResolveListener() {
+                @Override
+                public void onResolveFailed(NsdServiceInfo serviceInfo, int errorCode) {
+                    if (name != null) resolvingServices.remove(name);
+                    Log.w(TAG, "mDNS 解析服务失败: " + name + " err=" + errorCode);
+                    if (resolveRetries >= MAX_RESOLVE_RETRIES) return;
+                    resolveRetries++;
+                    handler.postDelayed(() -> {
+                        if (discoveryListener != null) resolvePairingService(serviceInfo);
+                    }, RESOLVE_RETRY_DELAY_MS);
+                }
+
+                @Override
+                public void onServiceResolved(NsdServiceInfo serviceInfo) {
+                    if (name != null) resolvingServices.remove(name);
+                    final int resolvedPort = serviceInfo.getPort();
+                    Log.i(TAG, "mDNS 解析完成: " + serviceInfo.getServiceName()
+                            + " port=" + resolvedPort);
+                    if (resolvedPort <= 0) return;
+                    handler.post(() -> {
+                        // 发现可能已被关闭（配对结束或已从其他来源拿到端口），忽略迟到结果
+                        if (discoveryListener == null) return;
+                        pairingPort = resolvedPort;
+                        if (pairingCode != null) {
+                            notifyCode(pairingCode, pairingPort);
+                        }
+                        stopDiscoveryIfComplete();
+                    });
+                }
+            });
+        } catch (Exception e) {
+            if (name != null) resolvingServices.remove(name);
+            Log.w(TAG, "调用 resolveService 失败", e);
+        }
+    }
+
+    /** 服务名与端口都拿到后停止发现，避免多播长期运行。 */
+    private void stopDiscoveryIfComplete() {
+        if (pairingServiceName != null && pairingPort > 0) stopPortDiscovery();
     }
 
     private void stopPortDiscovery() {
@@ -353,6 +494,7 @@ public class WirelessPairingHelper {
             }
         }
         discoveryListener = null;
+        resolvingServices.clear();
     }
 
     /** 读取本机序列号，用于过滤 mDNS 服务（服务名形如 adb-<serial>-xxxx） */
@@ -405,6 +547,8 @@ public class WirelessPairingHelper {
     }
 
     private void unregister() {
+        // 让仍在后台确认客户端连接的任务失效，避免停止后再回调旧的配对结果
+        sessionId++;
         handler.removeCallbacks(timeoutRunnable);
         handler.removeCallbacks(portFallbackRunnable);
         handler.removeCallbacks(lingerRunnable);
